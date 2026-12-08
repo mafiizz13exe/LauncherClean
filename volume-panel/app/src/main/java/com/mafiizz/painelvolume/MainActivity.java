@@ -7,13 +7,18 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
+import android.view.ViewGroup;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -25,119 +30,229 @@ public class MainActivity extends Activity {
     private static final String ADB_CMD =
             "adb shell pm grant com.mafiizz.painelvolume android.permission.WRITE_SECURE_SETTINGS";
 
-    private TextView status;
+    private boolean night;
+    private int pageBg;
+    private int cardBg;
+    private int fg;
+    private int muted;
+    private int tonal;
+    private int accent;
+
+    private View statusDot;
+    private TextView statusTitle;
+    private TextView statusSub;
+    private TextView chkService;
+    private TextView chkShizuku;
+    private TextView chkSecure;
+    private LinearLayout setupCard;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        pageBg = night ? 0xFF111113 : 0xFFF2F2F6;
+        cardBg = night ? 0xFF1C1C20 : 0xFFFFFFFF;
+        fg = night ? 0xFFF2F2F4 : 0xFF1C1C1E;
+        muted = night ? 0xFF9A9AA2 : 0xFF7A7A82;
+        tonal = night ? 0xFF2E2E34 : 0xFFEBEBF0;
+        accent = Prefs.accent(this);
+
+        getWindow().setStatusBarColor(pageBg);
+        getWindow().setNavigationBarColor(pageBg);
+        if (!night) {
+            View d = getWindow().getDecorView();
+            d.setSystemUiVisibility(d.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+
         ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(pageBg);
+        sv.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = Util.dp(this, 20);
-        root.setPadding(pad, Util.dp(this, 40), pad, pad);
-        sv.addView(root);
+        root.setPadding(dp(16), dp(28), dp(16), dp(32));
+        sv.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(sv);
 
-        root.addView(text("Painel de Volume", 26, true));
-        status = text("", 15, false);
-        status.setPadding(0, Util.dp(this, 8), 0, Util.dp(this, 8));
-        root.addView(status);
+        TextView title = tv("Painel de Volume", 28, fg, true);
+        title.setPadding(dp(4), 0, 0, 0);
+        root.addView(title);
+        TextView sub = tv("Um painel de volume novo no lugar do padrão do sistema.", 14, muted, false);
+        sub.setPadding(dp(4), dp(2), 0, dp(4));
+        root.addView(sub);
 
-        root.addView(text("Liberar com Shizuku (recomendado)", 18, true));
-        root.addView(text("Se o Android mostrar “Configuração restrita” ao ativar o serviço, use este botão. "
-                + "Precisa do app Shizuku aberto e iniciado (depuração sem fio). Ele libera a configuração restrita, "
-                + "concede a permissão segura e já liga o serviço.", 14, false));
-        root.addView(button("Liberar e ativar com Shizuku", new View.OnClickListener() {
-            @Override public void onClick(View v) { shizukuSetup(); }
-        }));
-        root.addView(space(16));
-        root.addView(text("Ou ative manualmente", 18, true));
-        root.addView(text("Ative o serviço “Painel de Volume” em Acessibilidade. Ele só detecta os botões de volume.", 14, false));
-        root.addView(button("Abrir acessibilidade", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            }
-        }));
-        root.addView(text("Se o Android disser que a configuração está restrita (app instalado fora da Play Store): "
-                + "Informações do app → menu ⋮ (canto superior) → “Permitir configurações restritas”. Depois volte e ative o serviço.", 13, false));
-        root.addView(button("Abrir informações do app", new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + getPackageName()));
-                startActivity(i);
-            }
-        }));
-        root.addView(button("Testar painel", new View.OnClickListener() {
+        // ---- Status ----
+        LinearLayout status = card();
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        statusDot = new View(this);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(14), dp(14));
+        dl.rightMargin = dp(12);
+        top.addView(statusDot, dl);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        statusTitle = tv("", 18, fg, true);
+        statusSub = tv("", 13, muted, false);
+        col.addView(statusTitle);
+        col.addView(statusSub);
+        top.addView(col);
+        status.addView(top);
+        chkService = tv("", 13, muted, false);
+        chkShizuku = tv("", 13, muted, false);
+        chkSecure = tv("", 13, muted, false);
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cl.topMargin = dp(12);
+        LinearLayout checks = new LinearLayout(this);
+        checks.setOrientation(LinearLayout.VERTICAL);
+        checks.addView(chkService);
+        checks.addView(chkShizuku);
+        checks.addView(chkSecure);
+        status.addView(checks, cl);
+        status.addView(button("Testar painel", false, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (VolumeService.instance == null) {
-                    Toast.makeText(MainActivity.this, "Ative o serviço de acessibilidade primeiro.", Toast.LENGTH_LONG).show();
+                    toast("Ative o serviço de acessibilidade primeiro.");
                 } else {
                     VolumeService.instance.showPanel(AudioManager.STREAM_MUSIC);
                 }
             }
         }));
+        root.addView(status);
 
-        root.addView(space(16));
-        root.addView(text("2. Ajustes", 18, true));
-        root.addView(sw("Painel personalizado ligado", Prefs.enabled(this), new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton c, boolean on) { Prefs.setEnabled(MainActivity.this, on); }
+        // ---- Ativação ----
+        setupCard = card();
+        setupCard.addView(tv("Ativar o painel", 17, fg, true));
+        TextView sd = tv("O jeito mais fácil: com o Shizuku aberto e iniciado, um toque libera a configuração "
+                + "restrita, concede a permissão e liga o serviço.", 13, muted, false);
+        sd.setPadding(0, dp(4), 0, 0);
+        setupCard.addView(sd);
+        setupCard.addView(button("Liberar e ativar com Shizuku", true, new View.OnClickListener() {
+            @Override public void onClick(View v) { shizukuSetup(); }
         }));
-        root.addView(sw("Controlar mídia mesmo sem nada tocando", Prefs.alwaysMedia(this), new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton c, boolean on) { Prefs.setAlwaysMedia(MainActivity.this, on); }
+        TextView manual = tv("Sem Shizuku", 14, fg, true);
+        manual.setPadding(0, dp(16), 0, 0);
+        setupCard.addView(manual);
+        TextView md = tv("Abra a acessibilidade e ligue “Painel de Volume”. Se o Android disser “Configuração "
+                + "restrita”, vá em Informações do app → menu ⋮ → “Permitir configurações restritas” e tente de novo.", 13, muted, false);
+        md.setPadding(0, dp(4), 0, 0);
+        setupCard.addView(md);
+        setupCard.addView(button("Abrir acessibilidade", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            }
         }));
-        root.addView(sw("Painel no lado esquerdo", Prefs.left(this), new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton c, boolean on) { Prefs.setLeft(MainActivity.this, on); }
+        setupCard.addView(button("Informações do app", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            }
         }));
+        root.addView(setupCard);
 
-        root.addView(text("Cor do painel", 14, false));
+        // ---- Ajustes ----
+        LinearLayout set = card();
+        set.addView(tv("Ajustes", 17, fg, true));
+        set.addView(switchRow("Painel personalizado", "Desligue para voltar ao painel do sistema.",
+                Prefs.enabled(this), new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton c, boolean on) {
+                        Prefs.setEnabled(MainActivity.this, on);
+                    }
+                }));
+        set.addView(switchRow("Sempre controlar a mídia", "Os botões mexem no volume da mídia mesmo sem nada tocando.",
+                Prefs.alwaysMedia(this), new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton c, boolean on) {
+                        Prefs.setAlwaysMedia(MainActivity.this, on);
+                    }
+                }));
+        set.addView(switchRow("Painel no lado esquerdo", "Por padrão ele aparece no lado direito.",
+                Prefs.left(this), new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton c, boolean on) {
+                        Prefs.setLeft(MainActivity.this, on);
+                    }
+                }));
+        TextView cor = tv("Cor do painel", 16, fg, false);
+        cor.setPadding(0, dp(14), 0, dp(4));
+        set.addView(cor);
         LinearLayout colors = new LinearLayout(this);
         colors.setOrientation(LinearLayout.HORIZONTAL);
         int[] cs = {0xFFE8002D, 0xFF2979FF, 0xFF00C853, 0xFF8E24AA, 0xFFFF9100};
-        for (final int col : cs) {
+        for (final int c : cs) {
             View dot = new View(this);
             GradientDrawable g = new GradientDrawable();
             g.setShape(GradientDrawable.OVAL);
-            g.setColor(col);
+            g.setColor(c);
+            if (c == accent) g.setStroke(dp(3), fg);
             dot.setBackground(g);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Util.dp(this, 40), Util.dp(this, 40));
-            lp.rightMargin = Util.dp(this, 12);
-            lp.topMargin = Util.dp(this, 8);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            lp.rightMargin = dp(12);
+            lp.topMargin = dp(6);
             dot.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    Prefs.setAccent(MainActivity.this, col);
-                    Toast.makeText(MainActivity.this, "Cor salva", Toast.LENGTH_SHORT).show();
+                    Prefs.setAccent(MainActivity.this, c);
+                    recreate();
                 }
             });
             colors.addView(dot, lp);
         }
-        root.addView(colors);
+        set.addView(colors);
+        root.addView(set);
 
-        root.addView(space(16));
-        root.addView(text("3. Ativação automática (opcional)", 18, true));
-        root.addView(text("Com o Shizuku, ADB ou depuração sem fio, rode o comando abaixo uma vez. "
-                + "Depois disso o app consegue ativar o serviço sozinho, sem passar pelas configurações.", 14, false));
-        TextView cmd = text(ADB_CMD, 12, false);
+        // ---- Avançado ----
+        LinearLayout adv = card();
+        adv.addView(tv("Avançado (ADB)", 17, fg, true));
+        TextView ad = tv("Rode uma vez por ADB ou depuração sem fio. Depois, o app consegue ligar o serviço sozinho.", 13, muted, false);
+        ad.setPadding(0, dp(4), 0, dp(8));
+        adv.addView(ad);
+        TextView cmd = tv(ADB_CMD, 12, fg, false);
+        cmd.setTypeface(Typeface.MONOSPACE);
         cmd.setTextIsSelectable(true);
-        root.addView(cmd);
-        root.addView(button("Copiar comando", new View.OnClickListener() {
+        GradientDrawable cg = new GradientDrawable();
+        cg.setColor(tonal);
+        cg.setCornerRadius(dp(12));
+        cmd.setBackground(cg);
+        cmd.setPadding(dp(12), dp(10), dp(12), dp(10));
+        adv.addView(cmd);
+        adv.addView(button("Copiar comando", false, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 cm.setPrimaryClip(ClipData.newPlainText("adb", ADB_CMD));
-                Toast.makeText(MainActivity.this, "Comando copiado", Toast.LENGTH_SHORT).show();
+                toast("Comando copiado");
             }
         }));
-        root.addView(button("Ativar serviço automaticamente", new View.OnClickListener() {
+        adv.addView(button("Ativar serviço (após o comando)", false, new View.OnClickListener() {
             @Override public void onClick(View v) { autoEnable(); }
         }));
+        root.addView(adv);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        boolean on = serviceEnabled();
-        status.setText(on ? "● Serviço ativo — os botões de volume já usam o painel novo."
-                : "○ Serviço desligado — siga o passo 1.");
+        updateStatus();
     }
+
+    private void updateStatus() {
+        boolean on = serviceEnabled();
+        boolean shz = ShizukuHelper.running();
+        boolean sec = checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                == PackageManager.PERMISSION_GRANTED;
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(on ? 0xFF00C853 : 0xFFE8002D);
+        statusDot.setBackground(g);
+        statusTitle.setText(on ? "Painel ativo" : "Painel desligado");
+        statusSub.setText(on ? "Os botões de volume já usam o painel novo."
+                : "Siga a ativação abaixo para ligar o serviço.");
+        chkService.setText(mark(on) + "  Serviço de acessibilidade");
+        chkShizuku.setText(mark(shz) + "  Shizuku em execução");
+        chkSecure.setText(mark(sec) + "  Permissão de ativação automática");
+        setupCard.setVisibility(on ? View.GONE : View.VISIBLE);
+    }
+
+    private String mark(boolean ok) { return ok ? "✔" : "○"; }
 
     private boolean serviceEnabled() {
         String s = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
@@ -152,15 +267,15 @@ public class MainActivity extends Activity {
 
     private void shizukuSetup() {
         if (!ShizukuHelper.running()) {
-            Toast.makeText(this, "Abra o app Shizuku e inicie o serviço primeiro.", Toast.LENGTH_LONG).show();
+            toast("Abra o app Shizuku e inicie o serviço primeiro.");
             return;
         }
         if (!ShizukuHelper.granted()) {
             ShizukuHelper.requestPermission();
-            Toast.makeText(this, "Permita o acesso no Shizuku e toque no botão de novo.", Toast.LENGTH_LONG).show();
+            toast("Permita o acesso no Shizuku e toque no botão de novo.");
             return;
         }
-        Toast.makeText(this, "Liberando…", Toast.LENGTH_SHORT).show();
+        toast("Liberando…");
         new Thread(new Runnable() {
             @Override public void run() {
                 String pkg = getPackageName();
@@ -172,16 +287,14 @@ public class MainActivity extends Activity {
                 } catch (Throwable t) {
                     final String msg = String.valueOf(t);
                     runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            Toast.makeText(MainActivity.this, "Falha no Shizuku: " + msg, Toast.LENGTH_LONG).show();
-                        }
+                        @Override public void run() { toast("Falha no Shizuku: " + msg); }
                     });
                     return;
                 }
                 final String info = (r1 + " " + r2).trim();
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
-                        if (!info.isEmpty()) Toast.makeText(MainActivity.this, info, Toast.LENGTH_LONG).show();
+                        if (!info.isEmpty()) toast(info);
                         autoEnable();
                     }
                 });
@@ -191,7 +304,7 @@ public class MainActivity extends Activity {
 
     private void autoEnable() {
         if (checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "Permissão ainda não concedida. Rode o comando do passo 3.", Toast.LENGTH_LONG).show();
+            toast("Permissão ainda não concedida. Use o Shizuku ou o comando ADB.");
             return;
         }
         try {
@@ -202,42 +315,84 @@ public class MainActivity extends Activity {
                 Settings.Secure.putString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, novo);
             }
             Settings.Secure.putInt(getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-            Toast.makeText(this, "Serviço ativado", Toast.LENGTH_SHORT).show();
-            onResume();
+            toast("Serviço ativado");
+            updateStatus();
         } catch (SecurityException e) {
-            Toast.makeText(this, "Sem permissão para alterar configurações seguras.", Toast.LENGTH_LONG).show();
+            toast("Sem permissão para alterar configurações seguras.");
         }
     }
 
-    private TextView text(String s, int sp, boolean bold) {
+    // ---------- helpers de UI ----------
+
+    private int dp(float v) { return Util.dp(this, v); }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    private TextView tv(String s, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(sp);
-        if (bold) t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
-        t.setPadding(0, Util.dp(this, 4), 0, Util.dp(this, 4));
+        t.setTextColor(color);
+        t.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         return t;
     }
 
-    private Button button(String s, View.OnClickListener l) {
-        Button bt = new Button(this);
-        bt.setText(s);
-        bt.setAllCaps(false);
-        bt.setOnClickListener(l);
-        return bt;
+    private LinearLayout card() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(cardBg);
+        g.setCornerRadius(dp(22));
+        l.setBackground(g);
+        l.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        l.setLayoutParams(lp);
+        return l;
     }
 
-    private Switch sw(String s, boolean checked, CompoundButton.OnCheckedChangeListener l) {
-        Switch w = new Switch(this);
-        w.setText(s);
-        w.setChecked(checked);
-        w.setOnCheckedChangeListener(l);
-        w.setPadding(0, Util.dp(this, 10), 0, Util.dp(this, 10));
-        return w;
+    private TextView button(String s, boolean primary, View.OnClickListener l) {
+        TextView t = tv(s, 15, primary ? 0xFFFFFFFF : fg, true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(12), dp(14), dp(12), dp(14));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(primary ? accent : tonal);
+        g.setCornerRadius(dp(16));
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33808080), g, null));
+        t.setClickable(true);
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(12);
+        t.setLayoutParams(lp);
+        return t;
     }
 
-    private View space(int dp) {
-        View v = new View(this);
-        v.setLayoutParams(new LinearLayout.LayoutParams(1, Util.dp(this, dp)));
-        return v;
+    private LinearLayout switchRow(String title, String subtitle, boolean checked,
+                                   CompoundButton.OnCheckedChangeListener l) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(12), 0, dp(4));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(tv(title, 16, fg, false));
+        col.addView(tv(subtitle, 12, muted, false));
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final Switch sw = new Switch(this);
+        sw.setThumbTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{0xFFFFFFFF, night ? 0xFFB0B0B8 : 0xFFFFFFFF}));
+        sw.setTrackTintList(new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{accent, night ? 0xFF55555C : 0xFFC9C9D0}));
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener(l);
+        row.addView(sw);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { sw.toggle(); }
+        });
+        return row;
     }
 }
