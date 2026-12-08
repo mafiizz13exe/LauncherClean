@@ -43,7 +43,15 @@ public class MainActivity extends Activity {
         status.setPadding(0, Util.dp(this, 8), 0, Util.dp(this, 8));
         root.addView(status);
 
-        root.addView(text("1. Ativar", 18, true));
+        root.addView(text("Liberar com Shizuku (recomendado)", 18, true));
+        root.addView(text("Se o Android mostrar “Configuração restrita” ao ativar o serviço, use este botão. "
+                + "Precisa do app Shizuku aberto e iniciado (depuração sem fio). Ele libera a configuração restrita, "
+                + "concede a permissão segura e já liga o serviço.", 14, false));
+        root.addView(button("Liberar e ativar com Shizuku", new View.OnClickListener() {
+            @Override public void onClick(View v) { shizukuSetup(); }
+        }));
+        root.addView(space(16));
+        root.addView(text("Ou ative manualmente", 18, true));
         root.addView(text("Ative o serviço “Painel de Volume” em Acessibilidade. Ele só detecta os botões de volume.", 14, false));
         root.addView(button("Abrir acessibilidade", new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -140,6 +148,45 @@ public class MainActivity extends Activity {
             if (me.equals(cn)) return true;
         }
         return false;
+    }
+
+    private void shizukuSetup() {
+        if (!ShizukuHelper.running()) {
+            Toast.makeText(this, "Abra o app Shizuku e inicie o serviço primeiro.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!ShizukuHelper.granted()) {
+            ShizukuHelper.requestPermission();
+            Toast.makeText(this, "Permita o acesso no Shizuku e toque no botão de novo.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Liberando…", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String pkg = getPackageName();
+                String r1;
+                String r2;
+                try {
+                    r1 = ShizukuHelper.exec("appops set " + pkg + " ACCESS_RESTRICTED_SETTINGS allow");
+                    r2 = ShizukuHelper.exec("pm grant " + pkg + " android.permission.WRITE_SECURE_SETTINGS");
+                } catch (Throwable t) {
+                    final String msg = String.valueOf(t);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            Toast.makeText(MainActivity.this, "Falha no Shizuku: " + msg, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                    return;
+                }
+                final String info = (r1 + " " + r2).trim();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (!info.isEmpty()) Toast.makeText(MainActivity.this, info, Toast.LENGTH_LONG).show();
+                        autoEnable();
+                    }
+                });
+            }
+        }).start();
     }
 
     private void autoEnable() {
