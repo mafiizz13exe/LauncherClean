@@ -1,0 +1,20 @@
+/home/runner/work/LauncherClean/LauncherClean/planilha/app/src/main/java/com/mafiizz/planilha/MainActivity.java:139: error: cannot find symbol
+    private int dp(float v) { return Util.dp(this, v); }
+                                     ^
+  symbol:   variable Util
+  location: class MainActivity
+--
+> Task :app:compileReleaseJavaWithJavac FAILED
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796897744617.json
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileReleaseJavaWithJavac'.
+> Compilation failed; see the compiler error output for details.
+
+* Try:
+> Run with --info option to get more log output.
+--
+BUILD FAILED in 23s
+28 actionable tasks: 28 executed
