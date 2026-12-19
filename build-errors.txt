@@ -1,0 +1,15 @@
+> Task :app:mergeReleaseResources FAILED
+ERROR: /home/runner/work/LauncherClean/LauncherClean/lume-link/app/src/main/res/values/strings.xml: Resource and asset merger: Found item String/acc_desc more than one time
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1797707786412.json
+
+FAILURE: Build failed with an exception.
+--
+* What went wrong:
+Execution failed for task ':app:mergeReleaseResources'.
+> /home/runner/work/LauncherClean/LauncherClean/lume-link/app/src/main/res/values/strings.xml: Error: Found item String/acc_desc more than one time
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+--
+BUILD FAILED in 10s
+8 actionable tasks: 8 executed
