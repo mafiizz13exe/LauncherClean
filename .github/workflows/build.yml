@@ -5,6 +5,10 @@ on:
     paths-ignore:
       - 'apk-installer/**'
       - '.github/workflows/build-apk-installer.yml'
+      - 'lume-tv/**'
+      - 'lume-link/**'
+      - '.github/workflows/build-lume-tv.yml'
+      - '.github/workflows/build-lume-link.yml'
   workflow_dispatch:
 
 permissions:
