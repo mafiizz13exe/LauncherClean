@@ -1,4 +1,4 @@
-name: Build Lume Link
+name: Build Lume Link (celular)
 on:
   push:
     branches: [main]
@@ -28,20 +28,20 @@ jobs:
       - name: Salvar erros do build (branch ci-log-lume-link)
         if: failure()
         run: |
-          grep -E "^e: |error:|FAILED|What went wrong|Execution failed|warning: \[" -A4 build-lume-link.log | head -200 > /tmp/errors.txt || true
+          grep -E "^e: |error:|FAILED|What went wrong|Execution failed|warning: \\[" -A4 build-lume-link.log | head -200 > /tmp/errors.txt || true
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git checkout --orphan ci-log-lume-link
           git rm -rf . > /dev/null 2>&1 || true
           cp /tmp/errors.txt build-errors.txt
           git add build-errors.txt
-          git commit -m "erros do build Lume Link ${{ github.run_number }}" > /dev/null
+          git commit -m "erros do build Lume Link (celular) ${{ github.run_number }}" > /dev/null
           git push -f origin ci-log-lume-link
       - name: Nomear o APK
         run: cp lume-link/app/build/outputs/apk/release/*.apk Lume-Link.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Lume Link
+          name: Lume-Link
           path: Lume-Link.apk
       - name: Publicar na aba Releases (link fixo)
         env:
@@ -50,6 +50,6 @@ jobs:
           gh release delete lume-link --cleanup-tag -y || true
           gh release create lume-link Lume-Link.apk \
             --target "$GITHUB_SHA" \
-            --title "Lume Link" \
-            --notes "App do celular: le o QR da TV, envia a lista de apps e transmite a tela para a TV. Build ${{ github.run_number }}." \
+            --title "Lume Link (celular)" \
+            --notes "App do celular: escaneia o QR da TV, espelha a tela e deixa a TV controlar. Instale Lume-Link.apk no celular. Build ${{ github.run_number }}." \
             --latest=false

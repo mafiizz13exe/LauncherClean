@@ -1,4 +1,4 @@
-name: Build Lume TV
+name: Build Lume TV (Fire TV)
 on:
   push:
     branches: [main]
@@ -28,20 +28,20 @@ jobs:
       - name: Salvar erros do build (branch ci-log-lume-tv)
         if: failure()
         run: |
-          grep -E "^e: |error:|FAILED|What went wrong|Execution failed|warning: \[" -A4 build-lume-tv.log | head -200 > /tmp/errors.txt || true
+          grep -E "^e: |error:|FAILED|What went wrong|Execution failed|warning: \\[" -A4 build-lume-tv.log | head -200 > /tmp/errors.txt || true
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git checkout --orphan ci-log-lume-tv
           git rm -rf . > /dev/null 2>&1 || true
           cp /tmp/errors.txt build-errors.txt
           git add build-errors.txt
-          git commit -m "erros do build Lume TV ${{ github.run_number }}" > /dev/null
+          git commit -m "erros do build Lume TV (Fire TV) ${{ github.run_number }}" > /dev/null
           git push -f origin ci-log-lume-tv
       - name: Nomear o APK
         run: cp lume-tv/app/build/outputs/apk/release/*.apk Lume-TV.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Lume TV
+          name: Lume-TV
           path: Lume-TV.apk
       - name: Publicar na aba Releases (link fixo)
         env:
@@ -50,6 +50,6 @@ jobs:
           gh release delete lume-tv --cleanup-tag -y || true
           gh release create lume-tv Lume-TV.apk \
             --target "$GITHUB_SHA" \
-            --title "Lume TV" \
-            --notes "Launcher para Fire TV Stick: mostra QR code, lista os apps do celular e espelha o celular na TV. Build ${{ github.run_number }}." \
+            --title "Lume TV (Fire TV)" \
+            --notes "Launcher para Fire TV Stick: mostra o QR code, lista os apps do celular e espelha o celular na TV. Instale Lume-TV.apk na TV. Build ${{ github.run_number }}." \
             --latest=false
