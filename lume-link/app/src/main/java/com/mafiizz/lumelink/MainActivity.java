@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
@@ -17,8 +18,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.text.TextUtils;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -28,17 +27,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
-    private static final int RQ_SCAN = 1, RQ_PROJ = 2, RQ_CAM = 3, RQ_OVERLAY = 4;
-    private static final int ACCENT = 0xFF7C5CFF;
-
+    private static final int RQ_SCAN = 1, RQ_PROJ = 2, RQ_CAM = 3;
     private final Handler h = new Handler(Looper.getMainLooper());
-    private TextView status, accState, ovState, lastTv;
-    private Button reconnect;
+    private TextView status, accState, ovState;
     private String pHost, pTok;
     private int pPort;
-    private final Runnable poll = new Runnable() {
-        @Override public void run() { refresh(); h.postDelayed(this, 1000); }
-    };
 
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density + .5f); }
 
@@ -59,116 +52,103 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private TextView tv(String t, int sp, int color) {
+    private TextView txt(String t, int sp, int color, boolean bold) {
         TextView v = new TextView(this);
         v.setText(t);
         v.setTextSize(sp);
         v.setTextColor(color);
+        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
         return v;
     }
 
     @Override protected void onCreate(Bundle s) {
         super.onCreate(s);
-        ScrollView sc = new ScrollView(this);
-        sc.setBackgroundColor(0xFF0B0B14);
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(22), dp(34), dp(22), dp(24));
-        sc.addView(c);
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(0xFF0B0B14);
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setPadding(dp(22), dp(36), dp(22), dp(24));
+        sv.addView(l);
 
-        TextView title = tv("Lume Link", 28, Color.WHITE);
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        c.addView(title);
-        TextView sub = tv("Use o celular na TV: espelhe a tela e controle os apps pelo controle remoto.", 14, 0xFF9A9AB0);
+        l.addView(txt("Lume Link", 28, Color.WHITE, true));
+        TextView sub = txt("Use o celular na TV (Fire TV Stick com o Lume TV).", 14, 0xFF9A9AB0, false);
         sub.setPadding(0, dp(4), 0, dp(14));
-        c.addView(sub);
-
-        status = tv("Desconectado", 18, 0xFFB9A6FF);
+        l.addView(sub);
+        status = txt("Desconectado", 16, 0xFFB9A6FF, true);
         status.setPadding(0, 0, 0, dp(6));
-        c.addView(status);
+        l.addView(status);
 
-        c.addView(btn("Escanear QR da TV", ACCENT, new View.OnClickListener() {
-            @Override public void onClick(View v) { startScan(); }
-        }));
-        reconnect = btn("Reconectar na última TV", 0xFF2E2E42, new View.OnClickListener() {
-            @Override public void onClick(View v) { reconnectLast(); }
-        });
-        c.addView(reconnect);
-        c.addView(btn("Desconectar", 0xFF5A2A3A, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                startService(new Intent(MainActivity.this, LinkService.class).setAction(LinkService.ACT_STOP));
-            }
-        }));
+        l.addView(btn("Escanear QR da TV", 0xFF7C5CFF, new View.OnClickListener() { public void onClick(View v) { startScan(); } }));
+        l.addView(btn("Reconectar na última TV", 0xFF3A3A55, new View.OnClickListener() { public void onClick(View v) { reconnect(); } }));
+        l.addView(btn("Desconectar", 0xFF553A3A, new View.OnClickListener() { public void onClick(View v) {
+            startService(new Intent(MainActivity.this, LinkService.class).setAction(LinkService.ACT_STOP)); } }));
 
-        TextView p = tv("Permissões", 16, Color.WHITE);
-        p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        p.setPadding(0, dp(24), 0, dp(2));
-        c.addView(p);
-        ovState = tv("", 13, 0xFF9A9AB0);
-        c.addView(ovState);
-        c.addView(btn("Permitir sobrepor outros apps", 0xFF2E2E42, new View.OnClickListener() {
-            @Override public void onClick(View v) { openOverlaySettings(); }
-        }));
-        accState = tv("", 13, 0xFF9A9AB0);
-        accState.setPadding(0, dp(12), 0, 0);
-        c.addView(accState);
-        c.addView(btn("Ativar controle pela TV (Acessibilidade)", 0xFF2E2E42, new View.OnClickListener() {
-            @Override public void onClick(View v) { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-        }));
-        lastTv = tv("", 12, 0xFF6C6C85);
-        lastTv.setPadding(0, dp(18), 0, 0);
-        c.addView(lastTv);
-        TextView note = tv("Mantenha o celular com a tela ligada e no mesmo Wi-Fi da TV. "
-                + "Em Acessibilidade, procure por \"Lume Link\" e ative.", 12, 0xFF6C6C85);
-        note.setPadding(0, dp(8), 0, 0);
-        c.addView(note);
-        setContentView(sc);
+        TextView perm = txt("Permissões (uma vez só)", 16, Color.WHITE, true);
+        perm.setPadding(0, dp(26), 0, 0);
+        l.addView(perm);
+        ovState = txt("", 13, 0xFF9A9AB0, false);
+        l.addView(ovState);
+        l.addView(btn("Permitir sobrepor outros apps", 0xFF2B2B3D, new View.OnClickListener() { public void onClick(View v) { openOverlaySettings(); } }));
+        accState = txt("", 13, 0xFF9A9AB0, false);
+        accState.setPadding(0, dp(10), 0, 0);
+        l.addView(accState);
+        l.addView(btn("Ativar controle pela TV (Acessibilidade)", 0xFF2B2B3D, new View.OnClickListener() { public void onClick(View v) {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); } }));
 
+        TextView foot = txt("• Celular e TV precisam estar no mesmo Wi-Fi.\n• Mantenha a tela do celular ligada durante o uso.\n• \"Sobrepor outros apps\" deixa a TV abrir apps no celular.\n• Acessibilidade deixa a TV tocar, rolar e usar Voltar/Início.", 12, 0xFF6C6C85, false);
+        foot.setPadding(0, dp(20), 0, 0);
+        l.addView(foot);
+        setContentView(sv);
+
+        SharedPreferences sp = getSharedPreferences("lume", MODE_PRIVATE);
+        pHost = sp.getString("host", null);
+        pPort = sp.getInt("port", 0);
+        pTok = sp.getString("token", null);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 99);
     }
 
-    @Override protected void onResume() {
-        super.onResume();
-        h.post(poll);
-    }
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            status.setText(LinkService.status);
+            boolean ov = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(MainActivity.this);
+            ovState.setText(ov ? "Sobrepor apps: ativado" : "Sobrepor apps: DESATIVADO");
+            accState.setText(accEnabled() ? "Controle (acessibilidade): ativado" : "Controle (acessibilidade): DESATIVADO — a TV só vai ver a tela, sem tocar");
+            h.postDelayed(this, 1000);
+        }
+    };
 
-    @Override protected void onPause() {
-        super.onPause();
-        h.removeCallbacks(poll);
-    }
-
-    private SharedPreferences prefs() { return getSharedPreferences("lume", MODE_PRIVATE); }
+    @Override protected void onResume() { super.onResume(); h.post(tick); }
+    @Override protected void onPause() { super.onPause(); h.removeCallbacks(tick); }
 
     private boolean accEnabled() {
-        String s = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        return s != null && s.contains(getPackageName() + "/");
-    }
-
-    private boolean overlayOk() { return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this); }
-
-    private void refresh() {
-        status.setText(LinkService.status);
-        ovState.setText(overlayOk() ? "Sobrepor apps: ativado" : "Sobrepor apps: DESATIVADO (necessário para abrir apps pela TV)");
-        accState.setText(accEnabled() ? "Acessibilidade: ativada" : "Acessibilidade: desativada (a TV só verá a tela, sem tocar)");
-        String host = prefs().getString("host", null);
-        reconnect.setVisibility(host == null ? View.GONE : View.VISIBLE);
-        lastTv.setText(host == null ? "" : "Última TV: " + host + ":" + prefs().getInt("port", 0));
+        try {
+            String s = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            return s != null && s.contains(getPackageName() + "/" + LumeAccessibilityService.class.getName());
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void openOverlaySettings() {
-        startActivityForResult(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())), RQ_OVERLAY);
+        if (Build.VERSION.SDK_INT >= 23)
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+    }
+
+    private boolean ensureOverlay() {
+        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) return true;
+        new AlertDialog.Builder(this)
+                .setTitle("Permissão necessária")
+                .setMessage("Para a TV abrir apps do celular, ative \"Sobrepor outros apps\" para o Lume Link e volte.")
+                .setPositiveButton("Abrir configurações", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) { openOverlaySettings(); } })
+                .setNegativeButton("Agora não", null)
+                .show();
+        return false;
     }
 
     private void startScan() {
-        if (!overlayOk()) {
-            new AlertDialog.Builder(this).setTitle("Permissão necessária")
-                    .setMessage("Para abrir apps do celular quando você escolher na TV, o Lume Link precisa da permissão \"Sobrepor outros apps\".")
-                    .setPositiveButton("Abrir configurações", new DialogInterface.OnClickListener() {
-                        @Override public void onClick(DialogInterface d, int w) { openOverlaySettings(); }
-                    }).setNegativeButton("Cancelar", null).show();
-            return;
-        }
+        if (!ensureOverlay()) return;
         if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, RQ_CAM);
             return;
@@ -177,44 +157,44 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int rq, String[] p, int[] r) {
-        super.onRequestPermissionsResult(rq, p, r);
-        if (rq == RQ_CAM) {
-            if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) startScan();
-            else Toast.makeText(this, "Sem câmera não dá para ler o QR", Toast.LENGTH_LONG).show();
-        }
+        if (rq == RQ_CAM && r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) startScan();
+        else if (rq == RQ_CAM) Toast.makeText(this, "A câmera é necessária para ler o QR", Toast.LENGTH_LONG).show();
     }
 
-    private void reconnectLast() {
-        String host = prefs().getString("host", null);
-        if (host == null) return;
-        beginConnect(host, prefs().getInt("port", 0), prefs().getString("token", ""));
+    private void reconnect() {
+        if (pHost == null || pTok == null) { Toast.makeText(this, "Escaneie o QR da TV primeiro", Toast.LENGTH_SHORT).show(); return; }
+        if (!ensureOverlay()) return;
+        askProjection();
     }
 
-    private void beginConnect(String host, int port, String tok) {
-        pHost = host; pPort = port; pTok = tok;
-        MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        startActivityForResult(mpm.createScreenCaptureIntent(), RQ_PROJ);
+    private void askProjection() {
+        MediaProjectionManager m = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        startActivityForResult(m.createScreenCaptureIntent(), RQ_PROJ);
     }
 
     @Override protected void onActivityResult(int rq, int rc, Intent data) {
         super.onActivityResult(rq, rc, data);
         if (rq == RQ_SCAN && rc == RESULT_OK && data != null) {
-            Uri u = Uri.parse(data.getStringExtra("qr"));
-            String path = u.getPath();
-            if (u.getHost() == null || u.getPort() < 0 || TextUtils.isEmpty(path)) {
-                Toast.makeText(this, "QR inválido", Toast.LENGTH_LONG).show();
-                return;
+            try {
+                Uri u = Uri.parse(data.getStringExtra("qr"));
+                pHost = u.getHost();
+                pPort = u.getPort();
+                String path = u.getPath();
+                pTok = path == null ? "" : path.replace("/", "");
+                getSharedPreferences("lume", MODE_PRIVATE).edit()
+                        .putString("host", pHost).putInt("port", pPort).putString("token", pTok).apply();
+                askProjection();
+            } catch (Exception e) {
+                Toast.makeText(this, "QR inválido", Toast.LENGTH_SHORT).show();
             }
-            String tok = path.substring(1);
-            prefs().edit().putString("host", u.getHost()).putInt("port", u.getPort()).putString("token", tok).apply();
-            beginConnect(u.getHost(), u.getPort(), tok);
         } else if (rq == RQ_PROJ) {
             if (rc == RESULT_OK && data != null) {
                 Intent i = new Intent(this, LinkService.class);
-                i.putExtra("host", pHost).putExtra("port", pPort).putExtra("token", pTok).putExtra("rc", rc).putExtra("data", data);
+                i.putExtra("host", pHost).putExtra("port", pPort).putExtra("token", pTok)
+                        .putExtra("rc", rc).putExtra("data", data);
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i); else startService(i);
             } else {
-                Toast.makeText(this, "É preciso permitir a captura de tela para espelhar na TV", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Sem permissão para capturar a tela", Toast.LENGTH_LONG).show();
             }
         }
     }

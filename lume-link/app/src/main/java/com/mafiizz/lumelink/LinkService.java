@@ -47,16 +47,17 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/** Conecta na TV, envia a lista de apps, abre apps a pedido e transmite a tela (MediaProjection). */
 public class LinkService extends Service {
     static final String ACT_STOP = "com.mafiizz.lumelink.STOP";
+    private static final String CH = "lumelink";
     private static final int NID = 7;
-    private static final String CH = "lume_link";
 
     static volatile String status = "Desconectado";
     static volatile boolean active;
 
     private MediaProjection proj;
-    private volatile Socket sock;
+    private Socket sock;
     private volatile DataOutputStream out;
     private HandlerThread capThread;
     private Handler capH, mainH;
@@ -66,17 +67,16 @@ public class LinkService extends Service {
     private View overlay;
     private PowerManager.WakeLock wl;
     private Bitmap tmp;
+    private int cw, ch, dpi;
     private final ByteArrayOutputStream jpg = new ByteArrayOutputStream(1 << 17);
     private long lastFrame;
-    private int cw, ch, dpi;
     private boolean down;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
-    @SuppressWarnings("deprecation")
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        mainH = new Handler(Looper.getMainLooper());
         if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        mainH = new Handler(Looper.getMainLooper());
         if (ACT_STOP.equals(intent.getAction())) { shutdown(); return START_NOT_STICKY; }
         if (active) cleanup();
 
@@ -84,6 +84,7 @@ public class LinkService extends Service {
         final int port = intent.getIntExtra("port", 0);
         final String tok = intent.getStringExtra("token");
         int rc = intent.getIntExtra("rc", 0);
+        @SuppressWarnings("deprecation")
         Intent data = intent.getParcelableExtra("data");
 
         startFg();
@@ -93,11 +94,7 @@ public class LinkService extends Service {
         } catch (Exception e) {
             proj = null;
         }
-        if (proj == null) {
-            status = "Sem permissão de captura de tela";
-            shutdown();
-            return START_NOT_STICKY;
-        }
+        if (proj == null) { status = "Sem permissão de captura de tela"; shutdown(); return START_NOT_STICKY; }
         proj.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() { mainH.post(new Runnable() { public void run() { shutdown(); } }); }
         }, mainH);
@@ -105,14 +102,13 @@ public class LinkService extends Service {
         active = true;
         down = false;
         status = "Conectando…";
+        addOverlay();
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lumelink:net");
+        wl.acquire(4 * 60 * 60 * 1000L);
         capThread = new HandlerThread("lume-cap");
         capThread.start();
         capH = new Handler(capThread.getLooper());
-        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lumelink:net");
-        wl.acquire(6 * 60 * 60 * 1000L);
-        addOverlay();
-
         Thread t = new Thread(new Runnable() { public void run() { netLoop(host, port, tok); } }, "lume-net");
         t.setDaemon(true);
         t.start();
@@ -131,30 +127,38 @@ public class LinkService extends Service {
         Intent stop = new Intent(this, LinkService.class).setAction(ACT_STOP);
         int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
         PendingIntent pi = PendingIntent.getService(this, 0, stop, fl);
-        b.setContentTitle("Lume Link").setContentText("Celular conectado à TV. Toque para desconectar.")
-                .setSmallIcon(android.R.drawable.ic_menu_share).setContentIntent(pi).setOngoing(true);
+        PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class), fl);
+        b.setSmallIcon(android.R.drawable.ic_menu_share)
+                .setContentTitle("Lume Link")
+                .setContentText("Conectado à TV. Toque para abrir.")
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Desconectar", pi);
         Notification n = b.build();
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-        else startForeground(NID, n);
+        if (Build.VERSION.SDK_INT >= 29)
+            startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        else
+            startForeground(NID, n);
     }
 
-    /** Janelinha invisível: dá permissão para abrir apps em segundo plano (Android 10+). */
+    /** Janela de 1px: dá permissão para abrir apps vindo do segundo plano. */
     private void addOverlay() {
         try {
+            if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return;
             WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
             overlay = new View(this);
-            int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                    : WindowManager.LayoutParams.TYPE_PHONE;
-            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1, type,
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
+                    Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT);
             wm.addView(overlay, lp);
         } catch (Exception e) {
             overlay = null;
         }
     }
 
-    // ------------------------------------------------------------ rede
+    // ---------------------------------------------------------------- rede
 
     private void netLoop(String host, int port, String tok) {
         try {
@@ -168,19 +172,17 @@ public class LinkService extends Service {
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             DataOutputStream d = new DataOutputStream(b);
             d.writeUTF(tok == null ? "" : tok);
-            d.writeUTF(Build.MODEL == null ? "Celular" : Build.MODEL);
+            d.writeUTF(Build.MODEL);
             Proto.write(o, Proto.HELLO, b.toByteArray());
             Proto.Msg m = Proto.read(in);
-            if (m.type != Proto.HELLO_OK) {
-                status = "Código recusado pela TV. Escaneie o QR de novo.";
-                return;
-            }
+            if (m.type != Proto.HELLO_OK) { status = "Código da TV recusado. Escaneie o QR de novo."; return; }
             out = o;
             status = "Conectado à TV";
+            down = true;
             sendApps(o);
             Thread ping = new Thread(new Runnable() {
                 public void run() {
-                    while (active && sock != null) {
+                    while (active && out != null) {
                         try { Thread.sleep(5000); Proto.write(o, Proto.PING, new byte[0]); } catch (Exception e) { return; }
                     }
                 }
@@ -192,7 +194,8 @@ public class LinkService extends Service {
                 handle(x);
             }
         } catch (Exception e) {
-            if (active) status = "Conexão perdida";
+            if (active && !down) status = "Não foi possível conectar na TV (mesmo Wi-Fi?)";
+            else if (active) status = "Conexão perdida";
         } finally {
             mainH.post(new Runnable() { public void run() { shutdown(); } });
         }
@@ -203,35 +206,34 @@ public class LinkService extends Service {
         switch (x.type) {
             case Proto.LAUNCH: {
                 final String pkg = d.readUTF();
-                mainH.post(new Runnable() {
-                    public void run() {
-                        if (!pkg.isEmpty()) launch(pkg);
-                        startStreaming();
-                    }
-                });
+                mainH.post(new Runnable() { public void run() { launchApp(pkg); } });
+                capH.post(new Runnable() { public void run() { ensureCapture(); streaming = true; } });
                 break;
             }
-            case Proto.STOP: streaming = false; break;
+            case Proto.STOP:
+                streaming = false;
+                break;
             case Proto.TOUCH: {
-                int a = d.readByte();
+                int act = d.readByte();
                 float x1 = d.readFloat(), y1 = d.readFloat(), x2 = d.readFloat(), y2 = d.readFloat();
                 int dur = d.readInt();
                 LumeAccessibilityService s = LumeAccessibilityService.inst;
-                if (s != null) s.gesture(a, x1, y1, x2, y2, dur);
-                else status = "Conectado (ative a Acessibilidade para controlar pela TV)";
+                if (s != null) s.gesture(act, x1, y1, x2, y2, dur);
                 break;
             }
             case Proto.KEY: {
-                int k = d.readInt();
+                int code = d.readInt();
                 LumeAccessibilityService s = LumeAccessibilityService.inst;
-                if (s != null) s.global(k);
+                if (s != null) s.key(code);
                 break;
             }
-            default: break;
+            default:
+                break;
         }
     }
 
-    private void launch(String pkg) {
+    private void launchApp(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
         try {
             Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
             if (i != null) {
@@ -252,61 +254,53 @@ public class LinkService extends Service {
             }
         });
         Set<String> seen = new HashSet<>();
-        ByteArrayOutputStream b = new ByteArrayOutputStream();
-        DataOutputStream d = new DataOutputStream(b);
-        List<ResolveInfo> use = new ArrayList<>();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        DataOutputStream d = new DataOutputStream(bo);
+        List<ResolveInfo> keep = new ArrayList<>();
         for (ResolveInfo ri : l) {
             String pk = ri.activityInfo.packageName;
             if (pk.equals(getPackageName()) || !seen.add(pk)) continue;
-            use.add(ri);
+            keep.add(ri);
         }
-        d.writeInt(use.size());
-        for (ResolveInfo ri : use) {
+        d.writeInt(keep.size());
+        for (ResolveInfo ri : keep) {
             d.writeUTF(String.valueOf(ri.loadLabel(pm)));
             d.writeUTF(ri.activityInfo.packageName);
             byte[] png = icon(ri.loadIcon(pm));
             d.writeInt(png.length);
             d.write(png);
         }
-        Proto.write(o, Proto.APPS, b.toByteArray());
+        Proto.write(o, Proto.APPS, bo.toByteArray());
     }
 
     private byte[] icon(Drawable dr) {
         int s = 96;
-        Bitmap bm = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bm);
+        Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
         dr.setBounds(0, 0, s, s);
         dr.draw(c);
         ByteArrayOutputStream bo = new ByteArrayOutputStream();
-        bm.compress(Bitmap.CompressFormat.PNG, 100, bo);
-        bm.recycle();
+        b.compress(Bitmap.CompressFormat.PNG, 100, bo);
+        b.recycle();
         return bo.toByteArray();
     }
 
-    // ------------------------------------------------------------ captura
+    // ---------------------------------------------------------------- captura
 
-    private void startStreaming() {
-        if (proj == null || !active) return;
-        if (vd == null) {
-            DisplayMetrics dm = new DisplayMetrics();
-            ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
-            float sc = Math.min(1f, 1280f / Math.max(dm.widthPixels, dm.heightPixels));
-            cw = ((int) (dm.widthPixels * sc)) & ~15;
-            ch = ((int) (dm.heightPixels * sc)) & ~1;
-            dpi = dm.densityDpi;
-            try {
-                reader = ImageReader.newInstance(cw, ch, PixelFormat.RGBA_8888, 2);
-                reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
-                    @Override public void onImageAvailable(ImageReader r) { onImage(r); }
-                }, capH);
-                vd = proj.createVirtualDisplay("lume", cw, ch, dpi,
-                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, capH);
-            } catch (Exception e) {
-                status = "Falha ao capturar a tela";
-                return;
-            }
-        }
-        streaming = true;
+    private void ensureCapture() {
+        if (vd != null || proj == null) return;
+        DisplayMetrics dm = new DisplayMetrics();
+        ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
+        float sc = Math.min(1f, 1280f / Math.max(dm.widthPixels, dm.heightPixels));
+        cw = ((int) (dm.widthPixels * sc)) & ~15;
+        ch = ((int) (dm.heightPixels * sc)) & ~1;
+        dpi = dm.densityDpi;
+        reader = ImageReader.newInstance(cw, ch, PixelFormat.RGBA_8888, 2);
+        reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+            @Override public void onImageAvailable(ImageReader r) { onImage(r); }
+        }, capH);
+        vd = proj.createVirtualDisplay("lume", cw, ch, dpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, capH);
     }
 
     private void onImage(ImageReader r) {
@@ -339,7 +333,7 @@ public class LinkService extends Service {
         }
     }
 
-    // ------------------------------------------------------------ encerrar
+    // ---------------------------------------------------------------- encerrar
 
     private void cleanup() {
         active = false;
@@ -357,21 +351,18 @@ public class LinkService extends Service {
             if (overlay != null) ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(overlay);
         } catch (Exception ignored) { }
         overlay = null;
-        try { if (capThread != null) capThread.quitSafely(); } catch (Exception ignored) { }
-        capThread = null;
+        if (capThread != null) { capThread.quitSafely(); capThread = null; }
         try { if (wl != null && wl.isHeld()) wl.release(); } catch (Exception ignored) { }
         tmp = null;
     }
 
     private void shutdown() {
+        boolean was = active;
         cleanup();
-        if (status.startsWith("Conectado") || status.startsWith("Conectando")) status = "Desconectado";
-        try { stopForeground(true); } catch (Exception ignored) { }
+        if (was && (status.startsWith("Conectado") || status.startsWith("Conectando"))) status = "Desconectado";
+        stopForeground(true);
         stopSelf();
     }
 
-    @Override public void onDestroy() {
-        cleanup();
-        super.onDestroy();
-    }
+    @Override public void onDestroy() { cleanup(); super.onDestroy(); }
 }

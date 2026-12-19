@@ -9,6 +9,10 @@ on:
       - 'lume-link/**'
       - '.github/workflows/build-lume-tv.yml'
       - '.github/workflows/build-lume-link.yml'
+      - 'lume-tv/**'
+      - 'lume-link/**'
+      - '.github/workflows/build-lume-tv.yml'
+      - '.github/workflows/build-lume-link.yml'
   workflow_dispatch:
 
 permissions:
