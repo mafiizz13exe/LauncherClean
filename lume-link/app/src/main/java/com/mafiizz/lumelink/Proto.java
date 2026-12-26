@@ -9,6 +9,7 @@ final class Proto {
     static final byte HELLO = 1, HELLO_OK = 2, HELLO_FAIL = 3;
     static final byte APPS = 0x10, LAUNCH = 0x11, STOP = 0x12;
     static final byte FRAME = 0x20;
+    static final byte AUDIO = 0x21; // PCM 16 bits, estéreo, 48000 Hz
     static final byte TOUCH = 0x30, KEY = 0x31;
     static final byte PING = 0x40;
 

@@ -63,6 +63,9 @@ public class LinkService extends Service {
     private ImageReader reader;
     private VirtualDisplay vd;
     private volatile boolean streaming;
+    private android.media.AudioRecord rec;
+    private volatile boolean audioOn;
+    private boolean muted;
     private View overlay;
     private PowerManager.WakeLock wl;
     private Bitmap tmp;
@@ -211,7 +214,7 @@ public class LinkService extends Service {
                 });
                 break;
             }
-            case Proto.STOP: streaming = false; break;
+            case Proto.STOP: streaming = false; stopAudio(); break;
             case Proto.TOUCH: {
                 int a = d.readByte();
                 float x1 = d.readFloat(), y1 = d.readFloat(), x2 = d.readFloat(), y2 = d.readFloat();
@@ -307,6 +310,97 @@ public class LinkService extends Service {
             }
         }
         streaming = true;
+        startAudio();
+    }
+
+    /** Captura o som do celular e manda para a TV; opcionalmente silencia o celular. */
+    private void startAudio() {
+        if (audioOn || Build.VERSION.SDK_INT < 29 || proj == null) return;
+        android.content.SharedPreferences sp = getSharedPreferences("lume", MODE_PRIVATE);
+        if (!sp.getBoolean("audio_tv", true)) return;
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            android.media.AudioPlaybackCaptureConfiguration cfg =
+                    new android.media.AudioPlaybackCaptureConfiguration.Builder(proj)
+                            .addMatchingUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .addMatchingUsage(android.media.AudioAttributes.USAGE_GAME)
+                            .addMatchingUsage(android.media.AudioAttributes.USAGE_UNKNOWN)
+                            .build();
+            android.media.AudioFormat fmt = new android.media.AudioFormat.Builder()
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(48000)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_IN_STEREO)
+                    .build();
+            int min = android.media.AudioRecord.getMinBufferSize(48000,
+                    android.media.AudioFormat.CHANNEL_IN_STEREO, android.media.AudioFormat.ENCODING_PCM_16BIT);
+            rec = new android.media.AudioRecord.Builder()
+                    .setAudioFormat(fmt)
+                    .setBufferSizeInBytes(Math.max(min, 3840 * 4))
+                    .setAudioPlaybackCaptureConfig(cfg)
+                    .build();
+            rec.startRecording();
+        } catch (Throwable t) {
+            try { if (rec != null) rec.release(); } catch (Exception ignored) { }
+            rec = null;
+            return;
+        }
+        audioOn = true;
+        if (sp.getBoolean("mute_phone", true)) muteMusic(sp);
+        final android.media.AudioRecord r = rec;
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                byte[] b = new byte[3840]; // 20 ms
+                while (audioOn && r == rec) {
+                    int n = r.read(b, 0, b.length);
+                    if (n < 0) break;
+                    DataOutputStream o = out;
+                    if (n > 0 && streaming && o != null) {
+                        try {
+                            byte[] p = n == b.length ? b : java.util.Arrays.copyOf(b, n);
+                            Proto.write(o, Proto.AUDIO, p);
+                        } catch (Exception e) { break; }
+                    }
+                }
+            }
+        }, "lume-audio");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void muteMusic(android.content.SharedPreferences sp) {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+            if (cur > 0) sp.edit().putInt("saved_vol", cur).apply();
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0);
+            muted = true;
+        } catch (Exception ignored) { }
+    }
+
+    static void restoreVolume(Context c) {
+        try {
+            android.content.SharedPreferences sp = c.getSharedPreferences("lume", MODE_PRIVATE);
+            int v = sp.getInt("saved_vol", -1);
+            if (v >= 0) {
+                android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(AUDIO_SERVICE);
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0);
+                sp.edit().remove("saved_vol").apply();
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void stopAudio() {
+        audioOn = false;
+        android.media.AudioRecord r = rec;
+        rec = null;
+        if (r != null) {
+            try { r.stop(); } catch (Exception ignored) { }
+            try { r.release(); } catch (Exception ignored) { }
+        }
+        if (muted) {
+            muted = false;
+            restoreVolume(this);
+        }
     }
 
     private void onImage(ImageReader r) {
@@ -342,6 +436,7 @@ public class LinkService extends Service {
     // ------------------------------------------------------------ encerrar
 
     private void cleanup() {
+        stopAudio();
         active = false;
         streaming = false;
         out = null;

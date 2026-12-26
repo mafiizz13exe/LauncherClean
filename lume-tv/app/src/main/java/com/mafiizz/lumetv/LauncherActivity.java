@@ -57,7 +57,7 @@ public class LauncherActivity extends Activity {
     private MirrorView mirror;
     private final List<Link.Item> tvApps = new ArrayList<>();
     private boolean mirroring, menuOpen, inPip, viewOnly;
-    private TextView menuTitle;
+    private TextView menuTitle, audioLater, audioEarlier;
     private String shownQr = "";
     private long pressT, lastScroll;
     private final Runnable tick = new Runnable() {
@@ -237,6 +237,10 @@ public class LauncherActivity extends Activity {
         addMenuBtn("Notificações", new Runnable() { public void run() { Link.I.sendKey(Proto.KEY_NOTIF); closeMenu(); } });
         addMenuBtn("Rolar para cima", new Runnable() { public void run() { swipe(KeyEvent.KEYCODE_DPAD_UP); } });
         addMenuBtn("Rolar para baixo", new Runnable() { public void run() { swipe(KeyEvent.KEYCODE_DPAD_DOWN); } });
+        AudioPlayer.I.delayMs = getSharedPreferences("lume", MODE_PRIVATE).getInt("adelay", 200);
+        audioLater = addMenuBtn("", new Runnable() { public void run() { bumpDelay(50); } });
+        audioEarlier = addMenuBtn("", new Runnable() { public void run() { bumpDelay(-50); } });
+        syncText();
         addMenuBtn("Dividir com app da TV", new Runnable() { public void run() { showTvPicker(); } });
         addMenuBtn("Parar espelhamento", new Runnable() { public void run() { exitMirror(true); } });
         addMenuBtn("Fechar menu", new Runnable() { public void run() { closeMenu(); } });
@@ -250,7 +254,7 @@ public class LauncherActivity extends Activity {
         setContentView(root);
     }
 
-    private void addMenuBtn(String t, final Runnable r) {
+    private TextView addMenuBtn(String t, final Runnable r) {
         TextView b = label(t, 15, Color.WHITE, false);
         b.setPadding(dp(14), dp(9), dp(14), dp(9));
         b.setBackground(btnBg());
@@ -260,6 +264,16 @@ public class LauncherActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(6);
         menu.addView(b, lp);
+        return b;
+    }
+
+    private void syncText() { audioLater.setText("Áudio atrasar +50 ms  (" + AudioPlayer.I.delayMs + ")"); audioEarlier.setText("Áudio adiantar −50 ms"); }
+
+    private void bumpDelay(int d) {
+        int v = Math.max(0, Math.min(2000, AudioPlayer.I.delayMs + d));
+        AudioPlayer.I.delayMs = v;
+        getSharedPreferences("lume", MODE_PRIVATE).edit().putInt("adelay", v).apply();
+        syncText();
     }
 
     private class ItemAdapter extends BaseAdapter {
@@ -423,6 +437,7 @@ public class LauncherActivity extends Activity {
 
     private void exitMirror(boolean tell) {
         if (tell) Link.I.sendStop();
+        AudioPlayer.I.reset();
         mirroring = false;
         viewOnly = false;
         mirror.setCursorVisible(true);

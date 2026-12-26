@@ -100,6 +100,27 @@ public class MainActivity extends Activity {
             }
         }));
 
+        final Button aTv = btn("", 0xFF2E2E42, null);
+        final Button aMute = btn("", 0xFF2E2E42, null);
+        aTv.setText(prefs().getBoolean("audio_tv", true) ? "Som na TV: ligado" : "Som na TV: desligado");
+        aMute.setText(prefs().getBoolean("mute_phone", true) ? "Silenciar o celular: ligado" : "Silenciar o celular: desligado");
+        aTv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean n = !prefs().getBoolean("audio_tv", true);
+                prefs().edit().putBoolean("audio_tv", n).apply();
+                aTv.setText(n ? "Som na TV: ligado" : "Som na TV: desligado");
+            }
+        });
+        aMute.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean n = !prefs().getBoolean("mute_phone", true);
+                prefs().edit().putBoolean("mute_phone", n).apply();
+                aMute.setText(n ? "Silenciar o celular: ligado" : "Silenciar o celular: desligado");
+            }
+        });
+        c.addView(aTv);
+        c.addView(aMute);
+
         TextView p = tv("Permissões", 16, Color.WHITE);
         p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         p.setPadding(0, dp(24), 0, dp(2));
@@ -130,6 +151,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (!LinkService.active) LinkService.restoreVolume(this);
         h.post(poll);
     }
 
@@ -169,9 +191,18 @@ public class MainActivity extends Activity {
                     }).setNegativeButton("Cancelar", null).show();
             return;
         }
-        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, RQ_CAM);
-            return;
+        if (Build.VERSION.SDK_INT >= 23) {
+            java.util.List<String> need = new java.util.ArrayList<>();
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.CAMERA);
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                    && !prefs().getBoolean("asked_audio", false)) {
+                need.add(Manifest.permission.RECORD_AUDIO);
+                prefs().edit().putBoolean("asked_audio", true).apply();
+            }
+            if (!need.isEmpty()) {
+                requestPermissions(need.toArray(new String[0]), RQ_CAM);
+                return;
+            }
         }
         startActivityForResult(new Intent(this, ScanActivity.class), RQ_SCAN);
     }
@@ -179,7 +210,7 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int rq, String[] p, int[] r) {
         super.onRequestPermissionsResult(rq, p, r);
         if (rq == RQ_CAM) {
-            if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) startScan();
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startScan();
             else Toast.makeText(this, "Sem câmera não dá para ler o QR", Toast.LENGTH_LONG).show();
         }
     }

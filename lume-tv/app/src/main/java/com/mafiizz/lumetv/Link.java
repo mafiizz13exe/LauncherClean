@@ -154,6 +154,7 @@ final class Link {
                 Proto.Msg x = Proto.read(in);
                 switch (x.type) {
                     case Proto.APPS: parseApps(x.data); break;
+                    case Proto.AUDIO: AudioPlayer.I.push(x.data); break;
                     case Proto.FRAME: {
                         Bitmap bm = decode(x.data);
                         Sink k = sink;
@@ -166,6 +167,7 @@ final class Link {
         } catch (Exception ignored) {
         } finally {
             if (cur == s) {
+                AudioPlayer.I.reset();
                 connected = false;
                 cur = null;
                 out = null;
