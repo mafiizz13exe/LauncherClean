@@ -56,7 +56,8 @@ public class LauncherActivity extends Activity {
     private TextView qrCaption, phoneTitle, status, hint;
     private MirrorView mirror;
     private final List<Link.Item> tvApps = new ArrayList<>();
-    private boolean mirroring, menuOpen, inPip;
+    private boolean mirroring, menuOpen, inPip, viewOnly;
+    private TextView menuTitle;
     private String shownQr = "";
     private long pressT, lastScroll;
     private final Runnable tick = new Runnable() {
@@ -207,8 +208,9 @@ public class LauncherActivity extends Activity {
         phoneGrid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
                 Link.Item it = (Link.Item) p.getItemAtPosition(pos);
-                Link.I.sendLaunch(it.pkg);
-                enterMirror();
+                boolean only = "__view__".equals(it.pkg);
+                Link.I.sendLaunch(only ? "" : it.pkg);
+                enterMirror(only);
             }
         });
 
@@ -227,7 +229,8 @@ public class LauncherActivity extends Activity {
         menu.setOrientation(LinearLayout.VERTICAL);
         menu.setBackground(rounded(0xEE0B0B14, 14));
         menu.setPadding(dp(12), dp(12), dp(12), dp(12));
-        menu.addView(label("Controle do celular", 16, Color.WHITE, true));
+        menuTitle = label("Controle do celular", 16, Color.WHITE, true);
+        menu.addView(menuTitle);
         addMenuBtn("Voltar (celular)", new Runnable() { public void run() { Link.I.sendKey(Proto.KEY_BACK); closeMenu(); } });
         addMenuBtn("Início (celular)", new Runnable() { public void run() { Link.I.sendKey(Proto.KEY_HOME); closeMenu(); } });
         addMenuBtn("Apps recentes", new Runnable() { public void run() { Link.I.sendKey(Proto.KEY_RECENTS); closeMenu(); } });
@@ -357,9 +360,14 @@ public class LauncherActivity extends Activity {
             phoneTitle.setText("Celular: " + Link.I.phoneName);
             List<Link.Item> l = new ArrayList<>();
             Link.Item full = new Link.Item();
-            full.label = "Tela inteira";
+            full.label = "Tela inteira (com controle)";
             full.pkg = "";
             full.bmp = screenIcon();
+            Link.Item only = new Link.Item();
+            only.label = "Só espelhar";
+            only.pkg = "__view__";
+            only.bmp = screenIcon();
+            l.add(only);
             l.add(full);
             l.addAll(Link.I.phoneApps);
             phoneGrid.setAdapter(new ItemAdapter(l));
@@ -395,7 +403,14 @@ public class LauncherActivity extends Activity {
 
     // ---------------------------------------------------------------- espelho
 
-    private void enterMirror() {
+    private void enterMirror(boolean only) {
+        viewOnly = only;
+        mirror.setCursorVisible(!only);
+        hint.setText(only
+                ? "Só espelhando a tela do celular.   Voltar: parar   Menu/OK: opções"
+                : "Setas: mover cursor   OK: tocar (segure p/ toque longo)   Menu: opções   Voltar: voltar no celular");
+        menuTitle.setText(only ? "Espelhamento" : "Controle do celular");
+        for (int i = 1; i <= 6; i++) menu.getChildAt(i).setVisibility(only ? View.GONE : View.VISIBLE);
         mirroring = true;
         menuOpen = false;
         menu.setVisibility(View.GONE);
@@ -409,6 +424,8 @@ public class LauncherActivity extends Activity {
     private void exitMirror(boolean tell) {
         if (tell) Link.I.sendStop();
         mirroring = false;
+        viewOnly = false;
+        mirror.setCursorVisible(true);
         menuOpen = false;
         mirror.clearFrame();
         mirrorLayer.setVisibility(View.GONE);
@@ -419,7 +436,10 @@ public class LauncherActivity extends Activity {
     private void openMenu() {
         menuOpen = true;
         menu.setVisibility(View.VISIBLE);
-        if (menu.getChildCount() > 1) menu.getChildAt(1).requestFocus();
+        for (int i = 1; i < menu.getChildCount(); i++) {
+            View c = menu.getChildAt(i);
+            if (c.getVisibility() == View.VISIBLE) { c.requestFocus(); break; }
+        }
     }
 
     private void closeMenu() {
@@ -452,6 +472,28 @@ public class LauncherActivity extends Activity {
                 return true;
             }
             return super.dispatchKeyEvent(e);
+        }
+        if (viewOnly) {
+            switch (k) {
+                case KeyEvent.KEYCODE_BACK:
+                    if (!down) exitMirror(true);
+                    return true;
+                case KeyEvent.KEYCODE_MENU:
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                case KeyEvent.KEYCODE_BUTTON_A:
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    if (!down) openMenu();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    return true;
+                default:
+                    return super.dispatchKeyEvent(e);
+            }
         }
         switch (k) {
             case KeyEvent.KEYCODE_DPAD_UP:
@@ -559,7 +601,7 @@ public class LauncherActivity extends Activity {
     @Override public void onPictureInPictureModeChanged(boolean in, Configuration cfg) {
         super.onPictureInPictureModeChanged(in, cfg);
         inPip = in;
-        mirror.setCursorVisible(!in);
+        mirror.setCursorVisible(!in && !viewOnly);
         if (in) {
             menu.setVisibility(View.GONE);
             hint.setVisibility(View.GONE);
