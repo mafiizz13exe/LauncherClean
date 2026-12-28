@@ -1,4 +1,4 @@
-package com.mafiizz.controletv;
+package com.mafiizz.controle;
 
 import android.util.Base64;
 import java.io.*;
@@ -14,7 +14,7 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.*;
 import javax.crypto.Cipher;
 
-/** Cliente ADB mínimo, para falar com o próprio Fire Stick (127.0.0.1:5555). */
+/** Cliente ADB mínimo, para falar com o próprio Fire Stick da TV (porta 5555). */
 class Adb {
     private static final int CNXN = 0x4e584e43, AUTH = 0x48545541, OPEN = 0x4e45504f,
             OKAY = 0x59414b4f, WRTE = 0x45545257, CLSE = 0x45534c43;

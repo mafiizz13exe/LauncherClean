@@ -46,9 +46,9 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
                     if (a instanceof Inet4Address && a.isSiteLocalAddress()) ip = a.getHostAddress();
         } catch (Exception ignored) { }
         info.setText(ip == null ? "Conecte a TV no Wi-Fi"
-                : ServerService.adbStatus + "\nLeia o QR code no app do celular (mesmo Wi-Fi)");
+                : "Deixe a Depuração ADB ativada\nLeia o QR code no app do celular (mesmo Wi-Fi)\nAceite o aviso que aparecer aqui marcando \"Sempre permitir\"");
         if (ip == null) return;
-        String url = "controletv://" + ip + ":" + ServerService.PORT + "/" + ServerService.token(this);
+        String url = "controletv://" + ip;
         if (url.equals(shown)) return;
         try {
             BitMatrix m = new QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 340, 340);
@@ -76,7 +76,7 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         list = text("", 22);
         root.addView(list);
         setContentView(root);
-        startForegroundService(new Intent(this, ServerService.class));
+        startService(new Intent(this, WatchService.class));
     }
 
     private TextView text(String s, int size) {

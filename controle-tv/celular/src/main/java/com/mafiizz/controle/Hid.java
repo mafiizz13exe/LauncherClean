@@ -1,4 +1,4 @@
-package com.mafiizz.controletv;
+package com.mafiizz.controle;
 
 class Hid {
     // gamepad (report 1) + botão Home (report 2)

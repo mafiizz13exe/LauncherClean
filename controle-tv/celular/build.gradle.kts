@@ -10,8 +10,8 @@ android {
         applicationId = "com.mafiizz.controle"
         minSdk = 24
         targetSdk = 33
-        versionCode = 6
-        versionName = "2.4"
+        versionCode = 7
+        versionName = "3.0"
     }
 
     signingConfigs {
