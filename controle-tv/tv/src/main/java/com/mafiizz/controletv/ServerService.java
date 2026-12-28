@@ -44,17 +44,21 @@ public class ServerService extends Service {
     }
 
     private void adbLoop() {
+        boolean first = true;
         while (running) {
             if (adb == null || !adb.connected) {
                 Adb a = new Adb();
                 try {
-                    adbStatus = "Conectando... se aparecer um aviso, marque \"Sempre permitir\"";
+                    // o último erro fica na tela enquanto tenta de novo
+                    if (first) adbStatus = "Conectando... se aparecer um aviso, marque \"Sempre permitir\"";
+                    first = false;
                     a.connect(getFilesDir());
                     adb = a;
                     adbStatus = "Pronto para conectar";
                 } catch (Exception e) {
                     a.close();
-                    adbStatus = "Ative a Depuração ADB: Configurações > Minha Fire TV > Opções do desenvolvedor";
+                    adbStatus = "Falha no ADB na etapa: " + a.step
+                            + "\n" + e.getClass().getSimpleName() + ": " + e.getMessage();
                 }
             }
             try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
@@ -85,7 +89,7 @@ public class ServerService extends Service {
             if (!token.equals(in.readLine())) return;
             a = adb;
             if (a == null || !a.connected) {
-                out.write("A TV está sem a depuração ADB\n".getBytes());
+                out.write("A TV não conectou no ADB: veja o erro na tela dela\n".getBytes());
                 return;
             }
             synchronized (players) {

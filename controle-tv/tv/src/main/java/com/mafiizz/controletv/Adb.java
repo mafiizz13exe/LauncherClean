@@ -32,15 +32,18 @@ class Adb {
     private OutputStream out;
     private int nextId = 1;
     volatile boolean connected;
+    String step = "preparando a chave";
 
     void connect(File dir) throws Exception {
         KeyPair key = key(dir);
+        step = "abrindo a porta 5555";
         socket = new Socket();
         socket.connect(new InetSocketAddress("127.0.0.1", 5555), 3000);
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(60000); // tempo para aceitar o aviso na TV
         in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         out = socket.getOutputStream();
+        step = "enviando o primeiro contato";
         send(CNXN, 0x01000000, 4096, "host::\0".getBytes());
         boolean signed = false;
         while (true) {
@@ -55,7 +58,9 @@ class Adb {
                 c.update(new byte[]{0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14});
                 send(AUTH, 2, 0, c.doFinal(data));
                 signed = true;
+                step = "conferindo a chave";
             } else {
+                step = "esperando você aceitar o aviso na TV";
                 send(AUTH, 3, 0, publicKey((RSAPublicKey) key.getPublic()));
             }
         }
