@@ -60,16 +60,18 @@ public class ServerService extends Service {
             if (adb == null || !adb.connected) {
                 StringBuilder errors = new StringBuilder("Falha no ADB:");
                 boolean ok = false;
-                for (String host : hosts()) {
+                List<String> hosts = hosts();
+                for (int i = 0; i < hosts.size() * 2 && !ok; i++) {
+                    String host = hosts.get(i / 2);
+                    boolean modern = i % 2 == 0;
                     Adb a = new Adb();
                     try {
-                        a.connect(getFilesDir(), host);
+                        a.connect(getFilesDir(), host, modern);
                         adb = a;
                         ok = true;
-                        break;
                     } catch (Exception e) {
                         a.close();
-                        errors.append("\n").append(host).append(" (").append(a.step).append("): ")
+                        errors.append("\n").append(host).append(modern ? " novo" : " antigo").append(" (").append(a.step).append("): ")
                                 .append(e.getClass().getSimpleName()).append(" ").append(e.getMessage());
                     }
                 }

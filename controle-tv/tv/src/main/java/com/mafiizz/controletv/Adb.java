@@ -34,7 +34,7 @@ class Adb {
     volatile boolean connected;
     String step = "preparando a chave";
 
-    void connect(File dir, String host) throws Exception {
+    void connect(File dir, String host, boolean modern) throws Exception {
         KeyPair key = key(dir);
         step = "abrindo a porta 5555";
         socket = new Socket();
@@ -44,7 +44,9 @@ class Adb {
         in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
         out = socket.getOutputStream();
         step = "enviando o primeiro contato";
-        send(CNXN, 0x01000000, 4096, "host::\0".getBytes());
+        // "modern": a mesma saudação dos apps de ADB atuais
+        if (modern) send(CNXN, 0x01000001, 256 * 1024, "host::features=cmd,shell_v2\0".getBytes());
+        else send(CNXN, 0x01000000, 4096, "host::\0".getBytes());
         boolean signed = false;
         while (true) {
             int[] h = header();
