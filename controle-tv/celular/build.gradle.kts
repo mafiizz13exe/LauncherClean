@@ -43,4 +43,5 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("androidx.core:core:1.10.1")
     implementation("androidx.fragment:fragment:1.6.2")
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.20"))
 }
