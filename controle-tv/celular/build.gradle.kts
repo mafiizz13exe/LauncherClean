@@ -8,10 +8,10 @@ android {
 
     defaultConfig {
         applicationId = "com.mafiizz.controle"
-        minSdk = 28
+        minSdk = 24
         targetSdk = 33
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
     }
 
     signingConfigs {
@@ -37,4 +37,8 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+}
+
+dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

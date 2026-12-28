@@ -1,202 +1,145 @@
 package com.mafiizz.controle;
 
-import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.bluetooth.*;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.os.Build;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
-import java.util.ArrayList;
-import java.util.List;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
+import java.io.*;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 
-/** O celular vira um gamepad Bluetooth (HID) de verdade. */
+/** Lê o QR code da TV e envia os botões pela rede Wi-Fi. */
 public class MainActivity extends Activity {
-    private static final byte[] DESCRIPTOR = bytes(
-            // gamepad, report 1: 16 botões, direcional (hat), 4 eixos
-            0x05, 0x01, 0x09, 0x05, 0xA1, 0x01, 0x85, 0x01,
-            0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x10, 0x81, 0x02,
-            0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14,
-            0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
-            0x65, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x03,
-            0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xFF, 0x00,
-            0x35, 0x00, 0x46, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x04, 0x81, 0x02,
-            0xC0,
-            // report 2: botão PS = Home
-            0x05, 0x0C, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x02, 0x15, 0x00, 0x25, 0x01,
-            0x0A, 0x23, 0x02, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, 0x95, 0x07, 0x81, 0x03, 0xC0);
-
-    private BluetoothAdapter adapter;
-    private BluetoothHidDevice hid;
-    private BluetoothDevice tv;
-    private boolean registered;
-    private boolean lastHome;
-    private byte[] report = {0, 0, 8, (byte) 128, (byte) 128, (byte) 128, (byte) 128};
+    private Handler net;
+    private Socket socket;
+    private OutputStream out;
+    private volatile String state = "S 0 8 128 128 128 128 0";
     private TextView status;
+    private boolean visible;
 
-    private static byte[] bytes(int... v) {
-        byte[] b = new byte[v.length];
-        for (int i = 0; i < v.length; i++) b[i] = (byte) v[i];
-        return b;
-    }
+    private final Runnable keepAlive = new Runnable() {
+        public void run() {
+            write(state);
+            net.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        FrameLayout root = new FrameLayout(this);
-        root.addView(new PadView(this, this::send));
+        HandlerThread t = new HandlerThread("net");
+        t.start();
+        net = new Handler(t.getLooper());
 
+        FrameLayout root = new FrameLayout(this);
+        root.addView(new PadView(this, (buttons, hat, a, home) -> {
+            state = "S " + buttons + " " + hat + " " + (a[0] & 255) + " " + (a[1] & 255) + " "
+                    + (a[2] & 255) + " " + (a[3] & 255) + " " + (home ? 1 : 0);
+            String now = state;
+            net.post(() -> write(now));
+        }));
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.VERTICAL);
         bar.setGravity(Gravity.CENTER_HORIZONTAL);
         status = new TextView(this);
         status.setTextColor(0xFFFFFFFF);
-        status.setTextSize(11);
         status.setGravity(Gravity.CENTER);
+        status.setText("Toque em Ler QR code");
         bar.addView(status);
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.addView(button("Parear nova TV", v -> discoverable()));
-        buttons.addView(button("Conectar", v -> choose()));
-        bar.addView(buttons, new LinearLayout.LayoutParams(-2, -2));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                (int) (getResources().getDisplayMetrics().widthPixels * .5f), -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        root.addView(bar, lp);
+        Button scan = new Button(this);
+        scan.setText("Ler QR code");
+        scan.setOnClickListener(v -> new IntentIntegrator(this)
+                .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                .setPrompt("Aponte para o QR code da TV")
+                .setBeepEnabled(false)
+                .initiateScan());
+        bar.addView(scan, new LinearLayout.LayoutParams(-2, -2));
+        root.addView(bar, new FrameLayout.LayoutParams(
+                getResources().getDisplayMetrics().widthPixels / 3, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         setContentView(root);
-
-        adapter = BluetoothAdapter.getDefaultAdapter();
-        if (adapter == null) status.setText("Este celular não tem Bluetooth");
-        else if (!hasPermission())
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE}, 1);
-    }
-
-    private Button button(String text, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setTextSize(12);
-        b.setOnClickListener(l);
-        return b;
-    }
-
-    private boolean hasPermission() {
-        return Build.VERSION.SDK_INT < 31
-                || (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-                && checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED);
     }
 
     @Override
-    public void onRequestPermissionsResult(int code, String[] p, int[] r) {
-        if (hasPermission()) start();
-        else status.setText("Permita \"Dispositivos por perto\" nas configurações do app");
-    }
-
-    private void start() {
-        if (adapter == null || !hasPermission()) return;
-        if (!adapter.isEnabled()) {
-            status.setText("Ligue o Bluetooth e toque em Conectar");
+    protected void onActivityResult(int req, int res, Intent data) {
+        IntentResult r = IntentIntegrator.parseActivityResult(req, res, data);
+        if (r == null || r.getContents() == null) return;
+        if (!r.getContents().startsWith("controletv://")) {
+            status.setText("Esse QR code não é da TV");
             return;
         }
-        if (hid != null) { register(); return; }
-        status.setText("Preparando o controle...");
-        boolean ok = adapter.getProfileProxy(this, new BluetoothProfile.ServiceListener() {
-            public void onServiceConnected(int profile, BluetoothProfile proxy) {
-                hid = (BluetoothHidDevice) proxy;
-                register();
-            }
-            public void onServiceDisconnected(int profile) {
-                hid = null;
-                registered = false;
-            }
-        }, BluetoothProfile.HID_DEVICE);
-        if (!ok) status.setText("Este celular não suporta modo controle Bluetooth (HID)");
+        getPreferences(MODE_PRIVATE).edit().putString("tv", r.getContents()).apply();
+        if (visible) connect();
     }
 
-    private void register() {
-        if (hid == null || registered) return;
-        BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings(
-                "Controle TV", "Gamepad", "Mafiizz", BluetoothHidDevice.SUBCLASS2_GAMEPAD, DESCRIPTOR);
-        boolean ok = hid.registerApp(sdp, null, null, getMainExecutor(), new BluetoothHidDevice.Callback() {
-            @Override
-            public void onAppStatusChanged(BluetoothDevice device, boolean isRegistered) {
-                registered = isRegistered;
-                if (!isRegistered) { tv = null; return; }
-                status.setText("Pronto. Toque em Parear nova TV ou Conectar");
-                String saved = getPreferences(MODE_PRIVATE).getString("tv", null);
-                if (saved != null) hid.connect(adapter.getRemoteDevice(saved));
-            }
-
-            @Override
-            public void onConnectionStateChanged(BluetoothDevice device, int state) {
-                if (state == BluetoothProfile.STATE_CONNECTED) {
-                    tv = device;
-                    getPreferences(MODE_PRIVATE).edit().putString("tv", device.getAddress()).apply();
-                    status.setText("Conectado: " + device.getName());
-                } else if (state == BluetoothProfile.STATE_CONNECTING) {
-                    status.setText("Conectando...");
-                } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
-                    tv = null;
-                    status.setText("Desconectado");
+    private void connect() {
+        String saved = getPreferences(MODE_PRIVATE).getString("tv", null);
+        if (saved == null) return;
+        Uri u = Uri.parse(saved);
+        status.setText("Conectando...");
+        net.post(() -> {
+            close();
+            try {
+                Socket s = new Socket();
+                s.connect(new InetSocketAddress(u.getHost(), u.getPort()), 4000);
+                s.setTcpNoDelay(true);
+                s.setSoTimeout(15000);
+                s.getOutputStream().write((u.getLastPathSegment() + "\n").getBytes());
+                String reply = new BufferedReader(new InputStreamReader(s.getInputStream())).readLine();
+                if (reply == null || !reply.startsWith("OK ")) {
+                    s.close();
+                    show(reply == null ? "A TV recusou. Leia o QR code de novo" : reply);
+                    return;
                 }
-            }
-
-            @Override
-            public void onGetReport(BluetoothDevice device, byte type, byte id, int size) {
-                if (hid != null) hid.replyReport(device, type, id, id == 2 ? new byte[]{0} : report);
+                socket = s;
+                out = s.getOutputStream();
+                show("Conectado: Jogador " + reply.substring(3));
+                net.removeCallbacks(keepAlive);
+                net.post(keepAlive);
+            } catch (IOException e) {
+                show("Não achei a TV. Os dois estão no mesmo Wi-Fi?");
             }
         });
-        if (!ok) status.setText("Não deu para registrar o controle. Feche outros apps de controle e reabra");
     }
 
-    private void send(int buttons, int hat, byte[] axes, boolean home) {
-        report = new byte[]{(byte) buttons, (byte) (buttons >> 8), (byte) hat, axes[0], axes[1], axes[2], axes[3]};
-        if (hid == null || tv == null || !hasPermission()) return;
-        hid.sendReport(tv, 1, report);
-        if (home != lastHome) {
-            lastHome = home;
-            hid.sendReport(tv, 2, new byte[]{(byte) (home ? 1 : 0)});
+    private void write(String line) {
+        if (out == null) return;
+        try {
+            out.write((line + "\n").getBytes());
+        } catch (IOException e) {
+            close();
+            show("Conexão perdida. Leia o QR code de novo");
         }
     }
 
-    private boolean ready() {
-        if (registered && hasPermission()) return true;
-        start();
-        return false;
+    private void close() {
+        net.removeCallbacks(keepAlive);
+        if (socket != null) try { socket.close(); } catch (IOException ignored) { }
+        socket = null;
+        out = null;
     }
 
-    private void discoverable() {
-        if (!ready()) return;
-        status.setText("Na TV: Configurações > Controles e dispositivos Bluetooth > Outros dispositivos Bluetooth > Adicionar");
-        startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
-                .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300));
-    }
-
-    private void choose() {
-        if (!ready()) return;
-        List<BluetoothDevice> list = new ArrayList<>(adapter.getBondedDevices());
-        String[] names = new String[list.size()];
-        for (int i = 0; i < names.length; i++) names[i] = list.get(i).getName();
-        new AlertDialog.Builder(this).setTitle("Escolha a TV (já pareada)")
-                .setItems(names, (d, i) -> { if (hid != null) hid.connect(list.get(i)); }).show();
-    }
+    private void show(String s) { runOnUiThread(() -> status.setText(s)); }
 
     @Override
     protected void onResume() {
         super.onResume();
+        visible = true;
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN);
-        start();
+        connect();
     }
 
     @Override
-    protected void onDestroy() {
-        if (hid != null && hasPermission()) {
-            if (tv != null) hid.disconnect(tv);
-            hid.unregisterApp();
-            adapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, hid);
-        }
-        super.onDestroy();
+    protected void onPause() {
+        visible = false;
+        net.post(this::close);
+        super.onPause();
     }
 }

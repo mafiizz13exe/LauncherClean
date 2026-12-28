@@ -49,5 +49,5 @@ jobs:
           gh release create controle-tv ControleTV-Celular.apk ControleTV-FireStick.apk \
             --target "$GITHUB_SHA" \
             --title "Controle TV" \
-            --notes "Celular vira gamepad Bluetooth no Fire TV. Build ${{ github.run_number }}." \
+            --notes "Celular vira gamepad no Fire TV por Wi-Fi e QR code (precisa de Depuração ADB). Build ${{ github.run_number }}." \
             --latest=false

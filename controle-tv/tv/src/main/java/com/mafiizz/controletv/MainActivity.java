@@ -2,6 +2,13 @@ package com.mafiizz.controletv;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.os.Handler;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import java.net.*;
+import java.util.Collections;
 import android.hardware.input.InputManager;
 import android.os.Bundle;
 import android.provider.Settings;
@@ -14,7 +21,44 @@ import java.util.Map;
 public class MainActivity extends Activity implements InputManager.InputDeviceListener {
     private final Map<Integer, String> last = new HashMap<>();
     private InputManager input;
-    private TextView list;
+    private TextView list, info;
+    private ImageView qr;
+    private String shown;
+    private final Handler handler = new Handler();
+    private final Runnable tick = new Runnable() {
+        public void run() {
+            showQr();
+            refresh();
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    static boolean isPad(InputDevice d) {
+        return d != null && !d.isVirtual()
+                && (d.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD;
+    }
+
+    private void showQr() {
+        String ip = null;
+        try {
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces()))
+                for (InetAddress a : Collections.list(n.getInetAddresses()))
+                    if (a instanceof Inet4Address && a.isSiteLocalAddress()) ip = a.getHostAddress();
+        } catch (Exception ignored) { }
+        info.setText(ip == null ? "Conecte a TV no Wi-Fi"
+                : ServerService.adbStatus + "\nLeia o QR code no app do celular (mesmo Wi-Fi)");
+        if (ip == null) return;
+        String url = "controletv://" + ip + ":" + ServerService.PORT + "/" + ServerService.token(this);
+        if (url.equals(shown)) return;
+        try {
+            BitMatrix m = new QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 340, 340);
+            Bitmap b = Bitmap.createBitmap(340, 340, Bitmap.Config.RGB_565);
+            for (int x = 0; x < 340; x++)
+                for (int y = 0; y < 340; y++) b.setPixel(x, y, m.get(x, y) ? 0xFF000000 : 0xFFFFFFFF);
+            qr.setImageBitmap(b);
+            shown = url;
+        } catch (Exception ignored) { }
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -22,23 +66,17 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         input = (InputManager) getSystemService(INPUT_SERVICE);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(80, 50, 80, 50);
+        root.setPadding(60, 20, 60, 20);
         root.setBackgroundColor(0xFF10131A);
         root.addView(text("Controle TV", 32));
-        root.addView(text("1. Abra o app Controle TV no celular e toque em \"Parear nova TV\"\n"
-                + "2. Aqui na TV: Configurações > Controles e dispositivos Bluetooth > Outros dispositivos Bluetooth > Adicionar\n"
-                + "3. Repita com o segundo celular para jogar em dois", 18));
-        Button open = new Button(this);
-        open.setText("Abrir configurações");
-        open.setOnClickListener(v -> {
-            try { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-            catch (Exception e) { Toast.makeText(this, "Abra pelo menu da TV", Toast.LENGTH_LONG).show(); }
-        });
-        root.addView(open, new LinearLayout.LayoutParams(-2, -2));
+        info = text("", 18);
+        root.addView(info);
+        qr = new ImageView(this);
+        root.addView(qr, new LinearLayout.LayoutParams(340, 340));
         list = text("", 22);
         root.addView(list);
         setContentView(root);
-        startService(new Intent(this, WatchService.class));
+        startForegroundService(new Intent(this, ServerService.class));
     }
 
     private TextView text(String s, int size) {
@@ -55,7 +93,7 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         int n = 0;
         for (int id : input.getInputDeviceIds()) {
             InputDevice d = input.getInputDevice(id);
-            if (!WatchService.isPad(d)) continue;
+            if (!isPad(d)) continue;
             n++;
             s.append("Jogador ").append(n).append(": ").append(d.getName())
                     .append("   ").append(last.containsKey(id) ? last.get(id) : "aperte um botão").append('\n');
@@ -66,7 +104,7 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
     // eventos de gamepad ficam na tela de teste; o controle remoto continua navegando
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
-        if (WatchService.isPad(e.getDevice())) {
+        if (isPad(e.getDevice())) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
                 last.put(e.getDeviceId(), KeyEvent.keyCodeToString(e.getKeyCode()).replace("KEYCODE_", ""));
                 refresh();
@@ -87,8 +125,8 @@ public class MainActivity extends Activity implements InputManager.InputDeviceLi
         return true;
     }
 
-    @Override protected void onResume() { super.onResume(); input.registerInputDeviceListener(this, null); refresh(); }
-    @Override protected void onPause() { super.onPause(); input.unregisterInputDeviceListener(this); }
+    @Override protected void onResume() { super.onResume(); input.registerInputDeviceListener(this, null); handler.post(tick); }
+    @Override protected void onPause() { super.onPause(); handler.removeCallbacks(tick); input.unregisterInputDeviceListener(this); }
     @Override public void onInputDeviceAdded(int id) { refresh(); }
     @Override public void onInputDeviceRemoved(int id) { refresh(); }
     @Override public void onInputDeviceChanged(int id) { refresh(); }

@@ -7,6 +7,6 @@ import android.content.Intent;
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
-        try { c.startService(new Intent(c, WatchService.class)); } catch (Exception ignored) { }
+        try { c.startForegroundService(new Intent(c, ServerService.class)); } catch (Exception ignored) { }
     }
 }
