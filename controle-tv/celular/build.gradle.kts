@@ -10,8 +10,8 @@ android {
         applicationId = "com.mafiizz.controle"
         minSdk = 24
         targetSdk = 33
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
     }
 
     signingConfigs {
@@ -41,4 +41,6 @@ android {
 
 dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("androidx.core:core:1.10.1")
+    implementation("androidx.fragment:fragment:1.6.2")
 }
