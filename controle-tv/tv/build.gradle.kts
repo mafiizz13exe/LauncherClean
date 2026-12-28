@@ -10,8 +10,8 @@ android {
         applicationId = "com.mafiizz.controletv"
         minSdk = 25
         targetSdk = 33
-        versionCode = 4
-        versionName = "2.2"
+        versionCode = 5
+        versionName = "2.3"
     }
 
     signingConfigs {

@@ -43,23 +43,37 @@ public class ServerService extends Service {
         new Thread(this::serve).start();
     }
 
+    private static List<String> hosts() {
+        List<String> list = new ArrayList<>();
+        try {
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces()))
+                for (InetAddress a : Collections.list(n.getInetAddresses()))
+                    if (a instanceof Inet4Address && a.isSiteLocalAddress()) list.add(a.getHostAddress());
+        } catch (Exception ignored) { }
+        list.add("127.0.0.1");
+        return list;
+    }
+
     private void adbLoop() {
-        boolean first = true;
+        adbStatus = "Conectando... se aparecer um aviso, marque \"Sempre permitir\"";
         while (running) {
             if (adb == null || !adb.connected) {
-                Adb a = new Adb();
-                try {
-                    // o último erro fica na tela enquanto tenta de novo
-                    if (first) adbStatus = "Conectando... se aparecer um aviso, marque \"Sempre permitir\"";
-                    first = false;
-                    a.connect(getFilesDir());
-                    adb = a;
-                    adbStatus = "Pronto para conectar";
-                } catch (Exception e) {
-                    a.close();
-                    adbStatus = "Falha no ADB na etapa: " + a.step
-                            + "\n" + e.getClass().getSimpleName() + ": " + e.getMessage();
+                StringBuilder errors = new StringBuilder("Falha no ADB:");
+                boolean ok = false;
+                for (String host : hosts()) {
+                    Adb a = new Adb();
+                    try {
+                        a.connect(getFilesDir(), host);
+                        adb = a;
+                        ok = true;
+                        break;
+                    } catch (Exception e) {
+                        a.close();
+                        errors.append("\n").append(host).append(" (").append(a.step).append("): ")
+                                .append(e.getClass().getSimpleName()).append(" ").append(e.getMessage());
+                    }
                 }
+                adbStatus = ok ? "Pronto para conectar" : errors.toString();
             }
             try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
         }

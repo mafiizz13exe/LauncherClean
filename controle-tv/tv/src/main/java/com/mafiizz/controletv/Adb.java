@@ -34,11 +34,11 @@ class Adb {
     volatile boolean connected;
     String step = "preparando a chave";
 
-    void connect(File dir) throws Exception {
+    void connect(File dir, String host) throws Exception {
         KeyPair key = key(dir);
         step = "abrindo a porta 5555";
         socket = new Socket();
-        socket.connect(new InetSocketAddress("127.0.0.1", 5555), 3000);
+        socket.connect(new InetSocketAddress(host, 5555), 3000);
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(60000); // tempo para aceitar o aviso na TV
         in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
