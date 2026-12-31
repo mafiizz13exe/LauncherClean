@@ -97,7 +97,9 @@ find("BancoTeste"); step("dados criptografados continuam após reabrir")
 # Open Finance com credenciais falsas: chega na API real e mostra o erro por banco, sem travar.
 tap("Ajustes"); tap("Open Finance"); find("Passo a passo"); step("tela Open Finance")
 type_in("Client ID", "idfalso")
-tap("Client Secret", "EditText"); adb("shell", "input", "text", "segredofalso"); adb("shell", "input", "keyevent", "4"); time.sleep(1)
+tap("Client Secret", "EditText"); adb("shell", "input", "text", "segredofalso"); time.sleep(0.5)
+if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+    adb("shell", "input", "keyevent", "4"); time.sleep(1)
 tap("Salvar credenciais")
 type_in("Apelido", "Falso")
 type_in("itemId", "00000000-0000-0000-0000-000000000000")
