@@ -18,7 +18,15 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.9 }
+      - name: Guardar o APK publicado (para testar a atualização por cima)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download parcelai-pessoal -p ParcelaiPessoal.apk -O old.apk || true
       - name: Testar regras e compilar
+        env:
+          PLUGGY_CLIENT_ID: ${{ secrets.PLUGGY_CLIENT_ID }}
+          PLUGGY_CLIENT_SECRET: ${{ secrets.PLUGGY_CLIENT_SECRET }}
+          PLUGGY_SANDBOX_ITEM_ID: ${{ secrets.PLUGGY_SANDBOX_ITEM_ID }}
         working-directory: parcelai
         shell: bash
         run: |
@@ -26,18 +34,11 @@ jobs:
           {
             javac -encoding UTF-8 -d /tmp/t app/src/main/java/com/mafiizz/parcelai/Core.java tests/CoreTest.java &&
             java -cp /tmp/t CoreTest &&
-            gradle assembleRelease --no-daemon
+            gradle testReleaseUnitTest assembleRelease --no-daemon
           } 2>&1 | tee ../build-parcelai.log
           cp app/build/outputs/apk/release/*.apk ../ParcelaiPessoal.apk
       - uses: actions/upload-artifact@v4
         with: { name: ParcelaiPessoal, path: ParcelaiPessoal.apk }
-      - name: Publicar na aba Releases (link fixo)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release delete parcelai-pessoal --cleanup-tag -y || true
-          gh release create parcelai-pessoal ParcelaiPessoal.apk --target "$GITHUB_SHA" \
-            --title "Parcelaí Pessoal" --notes "APK de teste. Build ${{ github.run_number }}." --latest=false
       - name: Habilitar KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -52,6 +53,13 @@ jobs:
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: mkdir -p shots && bash -c 'set -o pipefail; python3 parcelai/tests/e2e.py ParcelaiPessoal.apk 2>&1 | tee e2e.log'
+      - name: Publicar na aba Releases (link fixo)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete parcelai-pessoal --cleanup-tag -y || true
+          gh release create parcelai-pessoal ParcelaiPessoal.apk --target "$GITHUB_SHA" \
+            --title "Parcelaí Pessoal" --notes "APK de teste. Build ${{ github.run_number }}." --latest=false
       - name: Salvar resultado (branch ci-log-parcelai)
         if: always()
         run: |

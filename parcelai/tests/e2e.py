@@ -40,10 +40,31 @@ def shot(name):
 def step(msg):
     print("OK:", msg, flush=True)
 
-adb("install", "-r", sys.argv[1])
+import os
+if os.path.exists("old.apk"):
+    adb("install", "old.apk")
+    adb("shell", "pm", "grant", "com.mafiizz.parcelai", "android.permission.POST_NOTIFICATIONS")
+    adb("shell", "am", "start", "-n", "com.mafiizz.parcelai/.MainActivity")
+    time.sleep(6)
+    tap_old = True
+else:
+    tap_old = False
+
+def add_old():
+    tap("Adicionar banco"); tap("+ Banco"); type_in("Nome do banco", "BancoAntigo"); tap("Salvar")
+
+if tap_old:
+    add_old()
+    adb("shell", "am", "force-stop", "com.mafiizz.parcelai")
+assert "Success" in adb("install", "-r", sys.argv[1]), "falha ao instalar"
 adb("shell", "pm", "grant", "com.mafiizz.parcelai", "android.permission.POST_NOTIFICATIONS")
 adb("shell", "am", "start", "-n", "com.mafiizz.parcelai/.MainActivity")
 time.sleep(6)
+if tap_old:
+    find("BancoAntigo"); step("atualização por cima mantém os dados")
+    adb("shell", "am", "force-stop", "com.mafiizz.parcelai")
+    adb("shell", "am", "start", "-n", "com.mafiizz.parcelai/.MainActivity")
+    time.sleep(5)
 find("Total em contas"); shot("1-inicio"); step("app abre no painel")
 
 tap("Adicionar banco/cartão"); tap("+ Banco")
@@ -72,3 +93,13 @@ adb("shell", "am", "force-stop", "com.mafiizz.parcelai")
 adb("shell", "am", "start", "-n", "com.mafiizz.parcelai/.MainActivity")
 time.sleep(5)
 find("BancoTeste"); step("dados criptografados continuam após reabrir")
+
+# Open Finance com credenciais falsas: chega na API real e mostra o erro por banco, sem travar.
+tap("Ajustes"); tap("Open Finance"); find("Passo a passo"); step("tela Open Finance")
+type_in("Client ID", "idfalso")
+tap("Client Secret", "EditText"); adb("shell", "input", "text", "segredofalso"); adb("shell", "input", "keyevent", "4"); time.sleep(1)
+tap("Salvar credenciais")
+type_in("Apelido", "Falso")
+type_in("itemId", "00000000-0000-0000-0000-000000000000")
+tap("Adicionar conexão"); tap("Sincronizar agora"); time.sleep(12)
+find("recusados", 14); shot("5-erro-pluggy"); step("erro da Pluggy real aparece no banco e o app segue funcionando")

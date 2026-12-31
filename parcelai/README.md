@@ -1,6 +1,6 @@
 # Parcelaí Pessoal
 
-Painel pessoal de bancos e cartões. **Não movimenta dinheiro, não pede senha e não tem permissão de internet.**
+Painel pessoal de bancos e cartões. **Não movimenta dinheiro e não pede senha de banco.** A internet é usada só para ler a API da Pluggy, quando configurada.
 
 ## Compilar
 Push na branch `parcelai-pessoal` (GitHub Actions), ou dentro de `parcelai/`: `gradle assembleRelease` (JDK 17, Gradle 8.9, Android SDK 34).
@@ -16,11 +16,16 @@ No celular (Android 8 ou mais novo), abra Releases → **Parcelaí Pessoal** →
 - **Histórico:** filtros por mês e banco/cartão, total do mês por cartão, desfazer.
 - **Ajustes:** trava, saldo mínimo, exportar/importar JSON, apagar tudo.
 
+## Open Finance
+Ajustes → Open Finance (Pluggy). Passo a passo dentro da tela. Sincroniza ao abrir (no máximo a cada 6 h) ou pelo botão. Credenciais ficam em `pluggy.bin`, criptografado, fora do backup.
+Para testar contra o Sandbox no Actions, crie os secrets `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` e `PLUGGY_SANDBOX_ITEM_ID`.
+
 ## Segurança
 Dados em um arquivo criptografado com AES-GCM (chave no Android Keystore). O backup JSON **não** é criptografado.
 
 ## Limitações
-- Saldos, limites e faturas são manuais.
+- Sem Pluggy, tudo é manual. Com Pluggy: saldo, limite, limite usado, fatura fechada a vencer e extrato de 30 dias; cofrinhos continuam manuais.
+- Fatura automática vencida não gera alerta (o app não confirma pagamento pela API).
 - Uma única "fatura atual" por cartão: compras depois do fechamento somam nela.
 - QR dinâmico sem valor embutido: o app não consulta o banco, informe o valor.
 - A assinatura usa o keystore que já está no repositório (público).
