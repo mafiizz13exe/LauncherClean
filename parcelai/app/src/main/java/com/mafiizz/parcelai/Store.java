@@ -1,0 +1,95 @@
+package com.mafiizz.parcelai;
+
+import android.content.Context;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.KeyStore;
+import java.util.Arrays;
+import java.util.UUID;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+/** Um JSON criptografado com AES-GCM; a chave fica no Android Keystore e não sai do aparelho. */
+final class Store {
+    private static File file(Context c) { return new File(c.getFilesDir(), "dados.bin"); }
+
+    private static SecretKey key() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (!ks.containsAlias("parcelai")) {
+            KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            g.init(new KeyGenParameterSpec.Builder("parcelai", KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+            g.generateKey();
+        }
+        return (SecretKey) ks.getKey("parcelai", null);
+    }
+
+    static JSONObject load(Context c) throws Exception {
+        if (!file(c).exists()) return seed();
+        byte[] all = Files.readAllBytes(file(c).toPath());
+        Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
+        ci.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Arrays.copyOfRange(all, 0, 12)));
+        return new JSONObject(new String(ci.doFinal(all, 12, all.length - 12), StandardCharsets.UTF_8));
+    }
+
+    static void save(Context c, JSONObject d) {
+        try {
+            Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
+            ci.init(Cipher.ENCRYPT_MODE, key());
+            byte[] iv = ci.getIV(), enc = ci.doFinal(d.toString().getBytes(StandardCharsets.UTF_8));
+            byte[] all = Arrays.copyOf(iv, iv.length + enc.length);
+            System.arraycopy(enc, 0, all, iv.length, enc.length);
+            File tmp = new File(c.getFilesDir(), "dados.tmp");
+            Files.write(tmp.toPath(), all);
+            if (!tmp.renameTo(file(c))) throw new IllegalStateException("falha ao gravar");
+        } catch (Exception e) {
+            throw new RuntimeException("Não foi possível salvar os dados", e);
+        }
+    }
+
+    static String id() { return UUID.randomUUID().toString().substring(0, 8); }
+
+    static JSONObject empty() throws JSONException {
+        return new JSONObject().put("banks", new JSONArray()).put("cards", new JSONArray()).put("boxes", new JSONArray())
+                .put("history", new JSONArray()).put("favs", new JSONArray())
+                .put("cfg", new JSONObject().put("lock", true).put("min", 0));
+    }
+
+    /** Cadastro inicial: saldos ficam em branco (sem a chave "saldo"). */
+    private static JSONObject seed() throws JSONException {
+        JSONObject d = empty();
+        String mp = bank(d, "Mercado Pago", "Pagamento", "#00A8E8");
+        String rv = bank(d, "Revolut Standard", "Multimoeda", "#7C3AED");
+        String c6 = bank(d, "C6 Bank", "Corrente", "#9CA3AF");
+        d.getJSONArray("boxes")
+                .put(new JSONObject().put("id", id()).put("bank", mp).put("nome", "Cofrinho Mercado Pago (CDB)").put("fgc", true))
+                .put(new JSONObject().put("id", id()).put("bank", rv).put("nome", "Conta remunerada Revolut").put("cdi", 100).put("fgc", false));
+        d.getJSONArray("cards")
+                .put(card(rv, "Revolut crédito (limite garantido)", 0).put("venc", 10))
+                .put(card(c6, "C6", 93000));
+        return d;
+    }
+
+    private static String bank(JSONObject d, String nome, String tipo, String cor) throws JSONException {
+        String id = id();
+        d.getJSONArray("banks").put(new JSONObject().put("id", id).put("nome", nome).put("tipo", tipo).put("moeda", "BRL").put("cor", cor));
+        return id;
+    }
+
+    private static JSONObject card(String bank, String nome, long limit) throws JSONException {
+        return new JSONObject().put("id", id()).put("bank", bank).put("nome", nome).put("tipo", "Crédito").put("limite", limit);
+    }
+}

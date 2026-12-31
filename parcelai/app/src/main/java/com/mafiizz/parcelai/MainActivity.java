@@ -1,0 +1,947 @@
+package com.mafiizz.parcelai;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.KeyguardManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.*;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.*;
+
+public class MainActivity extends Activity {
+    private static final int BG = 0xFF0F1115, CARD = 0xFF1A1E26, ACCENT = 0xFF0F766E, MUTED = 0xFF9AA4B2, WARN = 0xFFFBBF24, BAD = 0xFFF87171;
+    private static final int REQ_SCAN = 1, REQ_EXPORT = 2, REQ_IMPORT = 3, REQ_UNLOCK = 4;
+    private static final String[][] APPS = {
+            {"mercado", "com.mercadopago.wallet"}, {"revolut", "com.revolut.revolut"}, {"c6", "com.c6bank.app"},
+            {"nubank", "com.nu.production"}, {"inter", "br.com.intermedium"}, {"itau", "com.itau"}, {"itaú", "com.itau"},
+            {"bradesco", "com.bradesco"}, {"santander", "com.santander.app"}, {"caixa", "br.com.gabba.Caixa"},
+            {"banco do brasil", "br.com.bb.android"}, {"picpay", "com.picpay"}, {"pagbank", "br.com.uol.ps.myaccount"}};
+
+    private JSONObject data;
+    private final List<Runnable> stack = new ArrayList<>();
+    private LinearLayout page, nav;
+    private ScrollView scroll;
+    private View lockView;
+    private boolean unlocked, prompting;
+    private long leftAt;
+    private String draftDest = "", draftValue = "";
+    private String filterMonth = "Todos", filterBank = "Todos";
+
+    // ---------- ciclo de vida e trava ----------
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+        try {
+            data = Store.load(this);
+            if (!new java.io.File(getFilesDir(), "dados.bin").exists()) Store.save(this, data);
+        } catch (Exception e) {
+            // Não sobrescreve o arquivo: melhor parar do que perder dados.
+            TextView t = text("Não foi possível abrir seus dados. Nada foi apagado.\n\n" + e.getMessage(), 18, Color.WHITE);
+            t.setBackgroundColor(BG);
+            setContentView(t);
+            return;
+        }
+        LinearLayout root = column();
+        scroll = new ScrollView(this);
+        page = column();
+        page.setPadding(dp(16), dp(16), dp(16), dp(32));
+        scroll.addView(page);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        nav = new LinearLayout(this);
+        String[] tabs = {"Início", "Bancos", "Histórico", "Ajustes"};
+        Runnable[] pages = {this::home, this::banks, this::history, this::settings};
+        for (int i = 0; i < tabs.length; i++) {
+            final Runnable r = pages[i];
+            Button t = button(tabs[i], CARD, () -> { stack.clear(); go(r); });
+            t.setTextSize(14);
+            nav.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        root.addView(nav);
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(BG);
+        frame.addView(root);
+        LinearLayout lock = column();
+        lock.setBackgroundColor(BG);
+        lock.setGravity(Gravity.CENTER);
+        lock.setPadding(dp(32), 0, dp(32), 0);
+        lock.setClickable(true);
+        lock.addView(text("Parcelaí Pessoal", 28, Color.WHITE));
+        lock.addView(button("Desbloquear", ACCENT, this::unlock));
+        lockView = lock;
+        frame.addView(lock);
+        setContentView(frame);
+        go(this::home);
+        Reminder.schedule(this);
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 9);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (data == null) return;
+        if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > 60_000) unlocked = false;
+        boolean need = data.optJSONObject("cfg").optBoolean("lock", true)
+                && getSystemService(KeyguardManager.class).isDeviceSecure() && !unlocked;
+        lockView.setVisibility(need ? View.VISIBLE : View.GONE);
+        if (need) unlock();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        if (unlocked || leftAt == 0) leftAt = SystemClock.elapsedRealtime();
+    }
+
+    private void opened() {
+        unlocked = true;
+        prompting = false;
+        leftAt = 0;
+        lockView.setVisibility(View.GONE);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void unlock() {
+        if (prompting) return;
+        prompting = true;
+        if (Build.VERSION.SDK_INT < 29) {
+            Intent i = getSystemService(KeyguardManager.class).createConfirmDeviceCredentialIntent("Parcelaí Pessoal", "Confirme que é você");
+            startActivityForResult(i, REQ_UNLOCK);
+            return;
+        }
+        BiometricPrompt.Builder pb = new BiometricPrompt.Builder(this).setTitle("Parcelaí Pessoal");
+        if (Build.VERSION.SDK_INT >= 30)
+            pb.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+        else pb.setDeviceCredentialAllowed(true);
+        pb.build().authenticate(new CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+            @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) { opened(); }
+            @Override public void onAuthenticationError(int code, CharSequence msg) { prompting = false; }
+        });
+    }
+
+    @Override @SuppressWarnings("deprecation") public void onBackPressed() {
+        if (lockView != null && lockView.getVisibility() == View.VISIBLE) { moveTaskToBack(true); return; }
+        if (stack.size() > 1) { stack.remove(stack.size() - 1); render(); } else super.onBackPressed();
+    }
+
+    // ---------- componentes ----------
+
+    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
+
+    private TextView text(String s, int sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        t.setPadding(0, dp(3), 0, dp(3));
+        return t;
+    }
+
+    private Button button(String s, int color, Runnable r) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextSize(17);
+        b.setTextColor(Color.WHITE);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(12));
+        b.setBackground(g);
+        b.setMinHeight(dp(54));
+        b.setOnClickListener(v -> guard(r));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void guard(Runnable r) {
+        try { r.run(); }
+        catch (IllegalArgumentException | java.time.format.DateTimeParseException e) { toast(e.getMessage()); }
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+    private void title(String s) { page.addView(text(s, 26, Color.WHITE)); }
+    private void section(String s) { TextView t = text(s, 19, Color.WHITE); t.setPadding(0, dp(20), 0, dp(4)); page.addView(t); }
+    private void line(String s, int color) { page.addView(text(s, 17, color)); }
+    private void add(String s, Runnable r) { page.addView(button(s, ACCENT, r)); }
+
+    private LinearLayout box(String cor) {
+        LinearLayout l = column();
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(CARD);
+        g.setCornerRadius(dp(14));
+        if (cor != null) g.setStroke(dp(2), Color.parseColor(cor));
+        l.setBackground(g);
+        l.setPadding(dp(14), dp(12), dp(14), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(10);
+        page.addView(l, lp);
+        return l;
+    }
+
+    private void bar(LinearLayout l, long part, long total) {
+        ProgressBar p = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        p.setMax(1000);
+        p.setProgress(total <= 0 ? 0 : (int) Math.min(1000, part * 1000 / total));
+        l.addView(p, new LinearLayout.LayoutParams(-1, dp(18)));
+    }
+
+    private EditText field(String label, String value, boolean numeric) {
+        page.addView(text(label, 15, MUTED));
+        EditText e = new EditText(this);
+        e.setHint(label);
+        e.setText(value);
+        e.setTextSize(19);
+        e.setTextColor(Color.WHITE);
+        e.setHintTextColor(0xFF5B6472);
+        e.setInputType(numeric ? InputType.TYPE_CLASS_PHONE : InputType.TYPE_CLASS_TEXT);
+        page.addView(e);
+        return e;
+    }
+
+    private Spinner select(String label, List<String> options, int index) {
+        page.addView(text(label, 15, MUTED));
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(a);
+        s.setSelection(Math.max(0, index));
+        s.setMinimumHeight(dp(48));
+        page.addView(s);
+        return s;
+    }
+
+    private CheckBox check(String label, boolean v) {
+        CheckBox c = new CheckBox(this);
+        c.setText(label);
+        c.setTextSize(17);
+        c.setTextColor(Color.WHITE);
+        c.setChecked(v);
+        page.addView(c);
+        return c;
+    }
+
+    private void confirm(String msg, Runnable yes) {
+        new AlertDialog.Builder(this).setMessage(msg).setPositiveButton("Sim", (d, w) -> guard(yes)).setNegativeButton("Não", null).show();
+    }
+
+    private void go(Runnable r) { stack.add(r); render(); }
+    private void back() { if (stack.size() > 1) stack.remove(stack.size() - 1); render(); }
+    private void render() {
+        page.removeAllViews();
+        stack.get(stack.size() - 1).run();
+        scroll.scrollTo(0, 0);
+    }
+    private void save() { Store.save(this, data); }
+    private void saveBack() { save(); back(); }
+
+    // ---------- dados ----------
+
+    private List<JSONObject> list(String name) {
+        JSONArray a = data.optJSONArray(name);
+        List<JSONObject> l = new ArrayList<>();
+        for (int i = 0; i < a.length(); i++) l.add(a.optJSONObject(i));
+        return l;
+    }
+
+    private JSONObject find(String name, String id) {
+        for (JSONObject o : list(name)) if (o.optString("id").equals(id)) return o;
+        return null;
+    }
+
+    private void remove(String name, String key, String value) {
+        JSONArray a = data.optJSONArray(name);
+        for (int i = a.length() - 1; i >= 0; i--) if (a.optJSONObject(i).optString(key).equals(value)) a.remove(i);
+    }
+
+    private static void put(JSONObject o, String k, Object v) {
+        try { if (v == null) o.remove(k); else o.put(k, v); }
+        catch (JSONException e) { throw new IllegalArgumentException("Dado inválido"); }
+    }
+
+    private String bankName(String id) { JSONObject b = find("banks", id); return b == null ? "?" : b.optString("nome"); }
+    private static String brl(long v) { return Core.money(v, "BRL"); }
+    private static boolean credit(JSONObject c) { return c.optString("tipo").equals("Crédito"); }
+    private static long avail(JSONObject c) { return Math.max(0, c.optLong("limite") - c.optLong("usado")); }
+    private String balance(JSONObject b) { return b.has("saldo") ? Core.money(b.optLong("saldo"), b.optString("moeda", "BRL")) : "saldo não informado"; }
+    private static String input(JSONObject o, String k) { return o.has(k) ? Core.plain(o.optLong(k)) : ""; }
+    private static String s(EditText e) { return e.getText().toString().trim(); }
+    private static Long cents(EditText e) {
+        Long v = Core.parseMoney(s(e));
+        if (v != null && v < 0) throw new IllegalArgumentException("Use um valor positivo");
+        return v;
+    }
+    private static long zero(Long v) { return v == null ? 0 : v; }
+    private static int day(EditText e) {
+        if (s(e).isEmpty()) return 0;
+        int d = s(e).matches("\\d{1,2}") ? Integer.parseInt(s(e)) : 0;
+        if (d < 1 || d > 31) throw new IllegalArgumentException("Dia deve ser de 1 a 31");
+        return d;
+    }
+    private static String packageFor(String bank) {
+        String n = bank.toLowerCase(Locale.ROOT);
+        for (String[] a : APPS) if (n.contains(a[0])) return a[1];
+        return null;
+    }
+
+    // ---------- início ----------
+
+    private void home() {
+        title("Parcelaí Pessoal");
+        long accounts = 0, boxes = 0, bills = 0, limit = 0;
+        List<String> foreign = new ArrayList<>(), alerts = new ArrayList<>();
+        long min = data.optJSONObject("cfg").optLong("min");
+        for (JSONObject b : list("banks")) {
+            if (!b.has("saldo")) continue;
+            if (b.optString("moeda", "BRL").equals("BRL")) {
+                accounts += b.optLong("saldo");
+                if (b.optLong("saldo") < min) alerts.add("Saldo baixo em " + b.optString("nome") + ": " + balance(b));
+            } else foreign.add(b.optString("nome") + ": " + balance(b));
+        }
+        for (JSONObject o : list("boxes")) boxes += o.optLong("valor");
+        for (JSONObject c : list("cards")) {
+            if (!credit(c)) continue;
+            limit += avail(c);
+            String name = c.optString("nome");
+            if (c.optLong("limite") > 0 && c.optLong("usado") * 100 > c.optLong("limite") * 80) alerts.add(name + ": mais de 80% do limite usado");
+            if (c.optLong("fatura") <= 0 || c.optString("data").isEmpty()) { bills += c.optLong("fatura"); continue; }
+            LocalDate due = LocalDate.parse(c.optString("data"));
+            if (YearMonth.from(due).compareTo(YearMonth.now()) <= 0) bills += c.optLong("fatura");
+            long days = ChronoUnit.DAYS.between(LocalDate.now(), due);
+            if (days < 0) alerts.add("Fatura VENCIDA: " + name + " (" + brl(c.optLong("fatura")) + ")");
+            else if (days <= 7) alerts.add("Fatura " + name + (days == 0 ? " vence hoje" : " vence em " + days + " dia(s)") + ": " + brl(c.optLong("fatura")));
+        }
+        LinearLayout t = box(null);
+        String[][] totals = {{"Total em contas", brl(accounts)}, {"Total em cofrinhos", brl(boxes)},
+                {"Faturas do mês", brl(bills)}, {"Limite disponível", brl(limit)}};
+        for (String[] x : totals) { t.addView(text(x[0], 15, MUTED)); t.addView(text(x[1], 26, Color.WHITE)); }
+        for (String f : foreign) t.addView(text(f, 15, MUTED));
+        for (String a : alerts) line("⚠ " + a, a.contains("VENCIDA") ? BAD : WARN);
+        add("Novo Pix", () -> { draftDest = ""; draftValue = ""; go(this::pix); });
+        add("Pagar por aproximação", () -> go(this::tap));
+        add("Adicionar banco/cartão", () -> { stack.clear(); go(this::banks); });
+        section("Saldos");
+        for (JSONObject b : list("banks")) {
+            LinearLayout l = box(b.optString("cor", "#9CA3AF"));
+            l.addView(text(b.optString("nome"), 18, Color.WHITE));
+            l.addView(text(balance(b), 22, Color.WHITE));
+            age(l, b);
+            l.setOnClickListener(v -> quickBalance(b));
+        }
+        line("Toque numa conta para atualizar o saldo.", MUTED);
+    }
+
+    private void age(LinearLayout l, JSONObject b) {
+        if (!b.has("quando")) return;
+        long days = (System.currentTimeMillis() - b.optLong("quando")) / 86_400_000L;
+        String when = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", new Locale("pt", "BR")).format(new Date(b.optLong("quando")));
+        l.addView(text(days >= 3 ? "Atualizado há " + days + " dias (" + when + ")" : "Atualizado em " + when, 14, days >= 3 ? WARN : MUTED));
+    }
+
+    private void quickBalance(JSONObject b) {
+        EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_PHONE);
+        e.setText(input(b, "saldo"));
+        new AlertDialog.Builder(this).setTitle("Saldo de " + b.optString("nome")).setView(e)
+                .setPositiveButton("Salvar", (d, w) -> guard(() -> {
+                    Long v = Core.parseMoney(s(e));
+                    put(b, "saldo", v);
+                    put(b, "quando", v == null ? null : System.currentTimeMillis());
+                    save();
+                    render();
+                })).setNegativeButton("Cancelar", null).show();
+    }
+
+    // ---------- bancos, cartões e cofrinhos ----------
+
+    private void banks() {
+        title("Bancos e cartões");
+        add("+ Banco", () -> go(() -> bankForm(null)));
+        add("+ Cartão", () -> go(() -> cardForm(null)));
+        add("+ Cofrinho", () -> go(() -> boxForm(null)));
+        for (JSONObject b : list("banks")) {
+            String id = b.optString("id");
+            LinearLayout l = box(b.optString("cor", "#9CA3AF"));
+            l.addView(text(b.optString("nome") + " · " + b.optString("tipo"), 19, Color.WHITE));
+            l.addView(text(balance(b), 18, Color.WHITE));
+            age(l, b);
+            l.addView(button("Editar conta", 0xFF2A303B, () -> go(() -> bankForm(b))));
+            for (JSONObject c : list("cards")) {
+                if (!c.optString("bank").equals(id)) continue;
+                String flags = (c.optBoolean("wallet") ? " · na carteira" : "") + (c.optBoolean("padrao") ? " · padrão" : "");
+                l.addView(text("💳 " + c.optString("nome") + " " + c.optString("bandeira")
+                        + (c.optString("final").isEmpty() ? "" : " •••• " + c.optString("final")) + flags, 17, Color.WHITE));
+                if (credit(c)) {
+                    l.addView(text("Disponível " + brl(avail(c)) + " de " + brl(c.optLong("limite")) + "\nFatura " + brl(c.optLong("fatura"))
+                            + (c.optString("data").isEmpty() ? "" : " · vence " + LocalDate.parse(c.optString("data")).format(Core.BR)), 15, MUTED));
+                    bar(l, c.optLong("usado"), c.optLong("limite"));
+                    if (c.optLong("fatura") > 0) l.addView(button("Marcar fatura como paga", 0xFF2A303B, () ->
+                            confirm("Fatura de " + brl(c.optLong("fatura")) + " já foi paga? O limite será liberado.", () -> {
+                                put(c, "usado", Math.max(0, c.optLong("usado") - c.optLong("fatura")));
+                                put(c, "fatura", 0L);
+                                put(c, "data", null);
+                                save();
+                                render();
+                            })));
+                }
+                l.addView(button("Editar cartão", 0xFF2A303B, () -> go(() -> cardForm(c))));
+            }
+            for (JSONObject o : list("boxes")) {
+                if (!o.optString("bank").equals(id)) continue;
+                l.addView(text("🐷 " + o.optString("nome") + (o.optBoolean("fgc") ? " · com FGC" : " · SEM FGC")
+                        + (o.has("cdi") ? " · " + o.optInt("cdi") + "% do CDI" : ""), 17, Color.WHITE));
+                l.addView(text((o.has("valor") ? brl(o.optLong("valor")) : "valor não informado")
+                        + (o.optLong("meta") > 0 ? " de " + brl(o.optLong("meta")) : ""), 15, MUTED));
+                if (o.optLong("meta") > 0) bar(l, o.optLong("valor"), o.optLong("meta"));
+                l.addView(button("Editar cofrinho", 0xFF2A303B, () -> go(() -> boxForm(o))));
+            }
+        }
+    }
+
+    private void bankForm(JSONObject old) {
+        JSONObject b = old == null ? new JSONObject() : old;
+        title(old == null ? "Novo banco" : "Editar banco");
+        EditText name = field("Nome do banco", b.optString("nome"), false);
+        List<String> types = Arrays.asList("Corrente", "Pagamento", "Multimoeda", "Investimento");
+        Spinner type = select("Tipo de conta", types, types.indexOf(b.optString("tipo")));
+        EditText saldo = field("Saldo atual (vazio = não informado)", input(b, "saldo"), true);
+        EditText cur = field("Moeda (BRL, USD, EUR...)", b.optString("moeda", "BRL"), false);
+        List<String> colors = Arrays.asList("Azul", "Roxo", "Cinza", "Verde", "Laranja", "Vermelho");
+        List<String> hex = Arrays.asList("#00A8E8", "#7C3AED", "#9CA3AF", "#22C55E", "#F97316", "#EF4444");
+        Spinner color = select("Cor", colors, hex.indexOf(b.optString("cor")));
+        add("Salvar", () -> {
+            if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o nome");
+            String code = s(cur).toUpperCase(Locale.ROOT);
+            if (!code.matches("[A-Z]{3}")) throw new IllegalArgumentException("Moeda com 3 letras, ex.: BRL");
+            Long v = Core.parseMoney(s(saldo));
+            if (!Objects.equals(v, b.has("saldo") ? b.optLong("saldo") : null)) put(b, "quando", v == null ? null : System.currentTimeMillis());
+            put(b, "saldo", v);
+            put(b, "nome", s(name));
+            put(b, "tipo", type.getSelectedItem());
+            put(b, "moeda", code);
+            put(b, "cor", hex.get(color.getSelectedItemPosition()));
+            if (old == null) { put(b, "id", Store.id()); data.optJSONArray("banks").put(b); }
+            saveBack();
+        });
+        if (old != null) page.addView(button("Remover banco", 0xFF7F1D1D, () -> confirm("Remover o banco, seus cartões e cofrinhos?", () -> {
+            remove("cards", "bank", b.optString("id"));
+            remove("boxes", "bank", b.optString("id"));
+            remove("banks", "id", b.optString("id"));
+            saveBack();
+        })));
+    }
+
+    private Spinner bankSelect(String current) {
+        List<String> names = new ArrayList<>();
+        int sel = 0;
+        for (JSONObject b : list("banks")) {
+            if (b.optString("id").equals(current)) sel = names.size();
+            names.add(b.optString("nome"));
+        }
+        return select("Banco", names, sel);
+    }
+
+    private String chosenBank(Spinner s) {
+        if (s.getSelectedItemPosition() < 0) throw new IllegalArgumentException("Cadastre um banco primeiro");
+        return list("banks").get(s.getSelectedItemPosition()).optString("id");
+    }
+
+    private void cardForm(JSONObject old) {
+        JSONObject c = old == null ? new JSONObject() : old;
+        title(old == null ? "Novo cartão" : "Editar cartão");
+        line("Nunca digite o número completo nem a senha.", MUTED);
+        Spinner bank = bankSelect(c.optString("bank"));
+        EditText name = field("Apelido", c.optString("nome"), false);
+        Spinner type = select("Tipo", Arrays.asList("Crédito", "Débito"), c.optString("tipo").equals("Débito") ? 1 : 0);
+        EditText brand = field("Bandeira", c.optString("bandeira"), false);
+        EditText last = field("Últimos 4 dígitos", c.optString("final"), true);
+        last.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)});
+        EditText limit = field("Limite total", input(c, "limite"), true);
+        EditText used = field("Limite usado", input(c, "usado"), true);
+        EditText bill = field("Fatura atual", input(c, "fatura"), true);
+        EditText close = field("Dia de fechamento", c.optInt("fecha") > 0 ? "" + c.optInt("fecha") : "", true);
+        EditText due = field("Dia de vencimento", c.optInt("venc") > 0 ? "" + c.optInt("venc") : "", true);
+        EditText date = field("Vencimento desta fatura (dd/mm/aaaa, opcional)",
+                c.optString("data").isEmpty() ? "" : LocalDate.parse(c.optString("data")).format(Core.BR), false);
+        EditText rate = field("Juros do Pix no cartão (% ao mês)", c.has("taxa") ? String.valueOf(c.optDouble("taxa")).replace('.', ',') : "", true);
+        CheckBox wallet = check("Está na carteira do celular (Google Wallet)", c.optBoolean("wallet"));
+        CheckBox std = check("É o padrão de aproximação", c.optBoolean("padrao"));
+        add("Salvar", () -> {
+            if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o apelido");
+            if (!s(last).isEmpty() && !s(last).matches("\\d{4}")) throw new IllegalArgumentException("Informe exatamente 4 dígitos");
+            String bankId = chosenBank(bank);
+            // valida tudo antes de alterar o cartão
+            long lim = zero(cents(limit)), use = zero(cents(used)), fat = zero(cents(bill));
+            int f = day(close), v = day(due);
+            double tax = 0;
+            if (!s(rate).isEmpty()) {
+                try { tax = Double.parseDouble(s(rate).replace(',', '.')); }
+                catch (NumberFormatException e) { throw new IllegalArgumentException("Juros inválido"); }
+                if (!(tax >= 0 && tax <= 100)) throw new IllegalArgumentException("Juros inválido");
+            }
+            String iso = null;
+            if (fat > 0) {
+                if (!s(date).isEmpty()) iso = LocalDate.parse(s(date), Core.BR).toString();
+                else if (v > 0) iso = Core.dueFor(LocalDate.now(), 0, v).toString();
+            }
+            put(c, "bank", bankId);
+            put(c, "nome", s(name));
+            put(c, "tipo", type.getSelectedItem());
+            put(c, "bandeira", s(brand));
+            put(c, "final", s(last));
+            put(c, "limite", lim);
+            put(c, "usado", use);
+            put(c, "fatura", fat);
+            put(c, "fecha", f);
+            put(c, "venc", v);
+            put(c, "data", iso);
+            put(c, "taxa", tax);
+            put(c, "wallet", wallet.isChecked());
+            if (std.isChecked()) for (JSONObject x : list("cards")) put(x, "padrao", false);
+            put(c, "padrao", std.isChecked());
+            if (old == null) { put(c, "id", Store.id()); data.optJSONArray("cards").put(c); }
+            saveBack();
+        });
+        if (old != null) page.addView(button("Remover cartão", 0xFF7F1D1D, () -> confirm("Remover este cartão?", () -> {
+            remove("cards", "id", c.optString("id"));
+            saveBack();
+        })));
+    }
+
+    private void boxForm(JSONObject old) {
+        JSONObject o = old == null ? new JSONObject() : old;
+        title(old == null ? "Novo cofrinho" : "Editar cofrinho");
+        Spinner bank = bankSelect(o.optString("bank"));
+        EditText name = field("Nome do objetivo", o.optString("nome"), false);
+        EditText value = field("Valor guardado", input(o, "valor"), true);
+        EditText goal = field("Meta", input(o, "meta"), true);
+        EditText cdi = field("Rendimento (% do CDI)", o.has("cdi") ? "" + o.optInt("cdi") : "", true);
+        CheckBox fgc = check("Tem cobertura do FGC", o.optBoolean("fgc"));
+        add("Salvar", () -> {
+            if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o nome");
+            if (!s(cdi).isEmpty() && !s(cdi).matches("\\d{1,4}")) throw new IllegalArgumentException("CDI: só o número, ex.: 100");
+            String bankId = chosenBank(bank);
+            Long v = cents(value), m = cents(goal);
+            put(o, "bank", bankId);
+            put(o, "nome", s(name));
+            put(o, "valor", v);
+            put(o, "meta", m);
+            put(o, "cdi", s(cdi).isEmpty() ? null : Integer.parseInt(s(cdi)));
+            put(o, "fgc", fgc.isChecked());
+            if (old == null) { put(o, "id", Store.id()); data.optJSONArray("boxes").put(o); }
+            saveBack();
+        });
+        if (old != null) page.addView(button("Remover cofrinho", 0xFF7F1D1D, () -> confirm("Remover este cofrinho?", () -> {
+            remove("boxes", "id", o.optString("id"));
+            saveBack();
+        })));
+    }
+
+    // ---------- Pix ----------
+
+    private void pix() {
+        title("Novo Pix");
+        line("O app só prepara. Quem envia é você, no app do banco.", WARN);
+        for (JSONObject f : list("favs"))
+            page.addView(button("★ " + f.optString("nome"), 0xFF2A303B, () -> { draftDest = f.optString("dest"); render(); }));
+        EditText dest = field("Chave Pix ou código copia e cola", draftDest, false);
+        add("Colar", () -> {
+            ClipData c = getSystemService(ClipboardManager.class).getPrimaryClip();
+            if (c != null && c.getItemCount() > 0) dest.setText(String.valueOf(c.getItemAt(0).coerceToText(this)));
+        });
+        add("Escanear QR Code", () -> {
+            draftValue = s(value());
+            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_SCAN);
+            else scan();
+        });
+        EditText value = field("Valor (vazio se o código já tiver)", draftValue, true);
+        value.setTag("valor");
+        add("Continuar", () -> {
+            String d = s(dest);
+            if (d.isEmpty()) throw new IllegalArgumentException("Informe o destino");
+            Core.Pix p = d.startsWith("000201") ? Core.parseBrCode(d) : null;
+            Long v = p != null && p.value != null ? p.value : cents(value);
+            if (v == null || v <= 0) throw new IllegalArgumentException("Informe o valor");
+            draftDest = d;
+            draftValue = s(value);
+            String who = p == null ? d : !p.name.isEmpty() ? p.name + (p.key.isEmpty() ? "" : " (" + p.key + ")")
+                    : !p.key.isEmpty() ? p.key : "Cobrança por QR Code";
+            go(() -> origins(d, who, v));
+        });
+    }
+
+    private EditText value() { return (EditText) page.findViewWithTag("valor"); }
+    private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), REQ_SCAN); }
+
+    private void origins(String dest, String who, long v) {
+        title("De onde sai?");
+        line("Para: " + who, Color.WHITE);
+        line("Valor: " + brl(v), Color.WHITE);
+        List<JSONObject> accounts = new ArrayList<>();
+        for (JSONObject b : list("banks")) if (b.optString("moeda", "BRL").equals("BRL")) accounts.add(b);
+        accounts.sort((a, b) -> Long.compare(b.has("saldo") ? b.optLong("saldo") : Long.MIN_VALUE, a.has("saldo") ? a.optLong("saldo") : Long.MIN_VALUE));
+        section("Saldo em conta");
+        boolean recommended = false;
+        for (JSONObject b : accounts) {
+            boolean ok = b.has("saldo") && b.optLong("saldo") >= v;
+            String label = b.optString("nome") + " — " + balance(b);
+            if (ok && !recommended) { label = "✓ Recomendado: " + label; recommended = true; }
+            page.addView(button(label, ok ? ACCENT : CARD, () -> summary(dest, who, v, b, null, 1, v)));
+        }
+        if (!recommended) line("Nenhuma conta com saldo informado suficiente.", WARN);
+        section("Cartão de crédito (tem juros)");
+        for (JSONObject c : list("cards")) {
+            if (!credit(c)) continue;
+            page.addView(button(c.optString("nome") + " — livre " + brl(avail(c)), CARD, () -> go(() -> installments(dest, who, v, c))));
+        }
+    }
+
+    private void installments(String dest, String who, long v, JSONObject c) {
+        title("Simulação: " + c.optString("nome"));
+        EditText rate = field("Juros (% ao mês)", String.valueOf(c.optDouble("taxa", 0)).replace('.', ','), true);
+        add("Atualizar taxa", () -> {
+            double t;
+            try { t = Double.parseDouble(s(rate).replace(',', '.')); }
+            catch (NumberFormatException e) { throw new IllegalArgumentException("Juros inválido"); }
+            if (!(t >= 0 && t <= 100)) throw new IllegalArgumentException("Juros inválido");
+            put(c, "taxa", t);
+            save();
+            render();
+        });
+        double t = c.optDouble("taxa", 0);
+        if (t == 0) line("Taxa 0: confira no app do banco a taxa real. Pix no cartão costuma ter juros e IOF.", WARN);
+        for (int n = 1; n <= 12; n++) {
+            final int parts = n;
+            long each = Core.installment(v, t, n), total = t == 0 ? v : each * n;
+            boolean fits = total <= avail(c);
+            page.addView(button(n + "x de " + brl(each) + " = " + brl(total) + (fits ? "" : " (sem limite)"), fits ? ACCENT : CARD, () -> {
+                if (!fits) throw new IllegalArgumentException("Limite insuficiente");
+                summary(dest, who, v, find("banks", c.optString("bank")), c, parts, total);
+            }));
+        }
+    }
+
+    private void summary(String dest, String who, long v, JSONObject bank, JSONObject card, int parts, long total) {
+        String bankName = bank.optString("nome");
+        String origin = card == null ? bankName + " (saldo)" : card.optString("nome") + " em " + parts + "x (total " + brl(total) + ")";
+        go(() -> {
+            title("Resumo");
+            line("Destino: " + who, Color.WHITE);
+            line("Valor: " + brl(v), Color.WHITE);
+            line("Origem: " + origin, Color.WHITE);
+            line("O app NÃO envia o Pix. Cole no app do banco, confira o nome do recebedor e confirme com biometria.", WARN);
+            add("Copiar chave e abrir banco", () -> {
+                JSONObject h = new JSONObject();
+                put(h, "id", Store.id()); put(h, "tipo", "pix"); put(h, "quando", System.currentTimeMillis());
+                put(h, "dest", who); put(h, "codigo", dest); put(h, "valor", v); put(h, "total", total); put(h, "parcelas", parts);
+                put(h, "bank", bank.optString("id")); put(h, "card", card == null ? null : card.optString("id")); put(h, "origem", origin);
+                data.optJSONArray("history").put(h);
+                save();
+                copy(dest);
+                open(packageFor(bankName), bankName);
+                stack.clear();
+                go(this::home);
+                go(this::history);
+            });
+            add("Copiar valor", () -> copy(Core.plain(v)));
+            add("Salvar destino nos favoritos", () -> favorite(who, dest));
+        });
+    }
+
+    private void favorite(String name, String dest) {
+        for (JSONObject f : list("favs")) if (f.optString("dest").equals(dest)) { toast("Já está nos favoritos"); return; }
+        EditText e = new EditText(this);
+        e.setText(name);
+        new AlertDialog.Builder(this).setTitle("Nome do favorito").setView(e).setPositiveButton("Salvar", (d, w) -> {
+            JSONObject f = new JSONObject();
+            put(f, "nome", s(e)); put(f, "dest", dest);
+            data.optJSONArray("favs").put(f);
+            save();
+        }).setNegativeButton("Cancelar", null).show();
+    }
+
+    private void copy(String s) {
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Pix", s));
+        toast("Copiado: " + (s.length() > 40 ? s.substring(0, 40) + "…" : s));
+    }
+
+    private void open(String pkg, String name) {
+        Intent i = pkg == null ? null : getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) toast("App de " + name + " não encontrado. Abra manualmente; os dados continuam copiados.");
+        else startActivity(i);
+    }
+
+    // ---------- aproximação ----------
+
+    private void tap() {
+        title("Pagar por aproximação");
+        EditText value = field("Valor da compra (opcional)", draftValue = "", true);
+        add("Recomendar cartão", () -> {
+            long v = zero(cents(value));
+            go(() -> recommend(v));
+        });
+        add("Abrir carteira", this::wallet);
+    }
+
+    private void wallet() { open("com.google.android.apps.walletnfcrel", "Google Wallet"); }
+
+    private long daysToDue(JSONObject c) {
+        LocalDate d = Core.dueFor(LocalDate.now(), c.optInt("fecha"), c.optInt("venc"));
+        return d == null ? -1 : ChronoUnit.DAYS.between(LocalDate.now(), d);
+    }
+
+    private void recommend(long v) {
+        title("Qual cartão usar");
+        List<JSONObject> ok = new ArrayList<>();
+        for (JSONObject c : list("cards")) if (credit(c) && avail(c) > 0 && avail(c) >= v) ok.add(c);
+        // na carteira primeiro, depois vencimento mais distante, depois menor uso do limite
+        ok.sort(Comparator.<JSONObject, Boolean>comparing(c -> !c.optBoolean("wallet"))
+                .thenComparing(c -> -daysToDue(c))
+                .thenComparingDouble(c -> (double) c.optLong("usado") / c.optLong("limite")));
+        if (ok.isEmpty()) {
+            line("Nenhum cartão de crédito com limite suficiente.", WARN);
+            for (JSONObject c : list("cards")) {
+                JSONObject b = find("banks", c.optString("bank"));
+                if (!credit(c) && b != null && b.optLong("saldo") >= v) ok.add(c);
+            }
+        }
+        for (int i = 0; i < ok.size(); i++) {
+            JSONObject c = ok.get(i);
+            LinearLayout l = box(i == 0 ? "#22C55E" : null);
+            l.addView(text((i == 0 ? "✓ Use este cartão: " : "") + c.optString("nome")
+                    + (c.optString("final").isEmpty() ? "" : " •••• " + c.optString("final")), 20, Color.WHITE));
+            long days = daysToDue(c);
+            l.addView(text((credit(c) ? "Livre " + brl(avail(c)) : "Débito") + (days >= 0 && credit(c) ? " · vence em " + days + " dias" : "")
+                    + (c.optBoolean("wallet") ? "" : " · não marcado como na carteira"), 15, MUTED));
+            if (v > 0) l.addView(button("Registrar compra neste cartão", ACCENT, () -> {
+                JSONObject h = new JSONObject();
+                put(h, "id", Store.id()); put(h, "tipo", "aprox"); put(h, "quando", System.currentTimeMillis());
+                put(h, "dest", "Compra por aproximação"); put(h, "valor", v); put(h, "total", v); put(h, "parcelas", 1);
+                put(h, "bank", c.optString("bank")); put(h, "card", c.optString("id")); put(h, "origem", c.optString("nome"));
+                data.optJSONArray("history").put(h);
+                apply(h, 1);
+                save();
+                toast("Compra registrada. Desfaça no Histórico se precisar.");
+                stack.clear();
+                go(this::home);
+                go(this::history);
+            }));
+        }
+        line("Na carteira, selecione o cartão indicado. O Android não deixa este app escolher o cartão.", WARN);
+        add("Abrir carteira", this::wallet);
+    }
+
+    /** sign = 1 aplica o gasto nos saldos/limites, -1 desfaz. */
+    private void apply(JSONObject h, int sign) {
+        JSONObject c = find("cards", h.optString("card"));
+        if (c != null && credit(c)) {
+            long total = h.optLong("total"), part = total / Math.max(1, h.optInt("parcelas", 1));
+            put(c, "usado", Math.max(0, c.optLong("usado") + sign * total));
+            put(c, "fatura", Math.max(0, c.optLong("fatura") + sign * part));
+            if (c.optLong("fatura") == 0) put(c, "data", null);
+            else if (c.optString("data").isEmpty()) {
+                LocalDate d = Core.dueFor(LocalDate.now(), c.optInt("fecha"), c.optInt("venc"));
+                if (d != null) put(c, "data", d.toString());
+            }
+        } else {
+            JSONObject b = find("banks", h.optString("bank"));
+            if (b != null && b.has("saldo")) {
+                put(b, "saldo", b.optLong("saldo") - sign * h.optLong("total"));
+                put(b, "quando", System.currentTimeMillis());
+            }
+        }
+        put(h, "aplicado", sign > 0);
+    }
+
+    // ---------- histórico ----------
+
+    private static String month(JSONObject h) {
+        return YearMonth.from(Instant.ofEpochMilli(h.optLong("quando")).atZone(ZoneId.systemDefault()))
+                .format(java.time.format.DateTimeFormatter.ofPattern("MM/yyyy"));
+    }
+
+    private Spinner filter(String label, List<String> options, String current, java.util.function.Consumer<String> set) {
+        Spinner s = select(label, options, options.indexOf(current));
+        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
+                String chosen = options.get(pos);
+                String shown = options.contains(current) ? current : options.get(0);
+                if (!chosen.equals(shown)) { set.accept(chosen); render(); }
+            }
+            public void onNothingSelected(AdapterView<?> a) { }
+        });
+        return s;
+    }
+
+    private void history() {
+        title("Histórico");
+        List<JSONObject> all = list("history");
+        Collections.reverse(all);
+        List<String> months = new ArrayList<>(Collections.singletonList("Todos")), origins = new ArrayList<>(Collections.singletonList("Todos"));
+        for (JSONObject h : all) if (!months.contains(month(h))) months.add(month(h));
+        for (JSONObject b : list("banks")) origins.add(b.optString("nome"));
+        for (JSONObject c : list("cards")) origins.add("Cartão: " + c.optString("nome"));
+        filter("Mês", months, filterMonth, x -> filterMonth = x);
+        filter("Banco ou cartão", origins, filterBank, x -> filterBank = x);
+
+        String now = YearMonth.now().format(java.time.format.DateTimeFormatter.ofPattern("MM/yyyy"));
+        section("Gasto este mês por cartão");
+        for (JSONObject c : list("cards")) {
+            long sum = 0;
+            for (JSONObject h : all)
+                if (h.optString("card").equals(c.optString("id")) && month(h).equals(now) && h.optBoolean("aplicado")) sum += h.optLong("total");
+            line(c.optString("nome") + ": " + brl(sum), MUTED);
+        }
+        section("Lançamentos");
+        for (JSONObject h : all) {
+            if (!filterMonth.equals("Todos") && !month(h).equals(filterMonth)) continue;
+            JSONObject c = find("cards", h.optString("card"));
+            if (!filterBank.equals("Todos") && !filterBank.equals(bankName(h.optString("bank")))
+                    && !(c != null && filterBank.equals("Cartão: " + c.optString("nome")))) continue;
+            boolean isPix = h.optString("tipo").equals("pix");
+            LinearLayout l = box(null);
+            String status = isPix ? (h.optBoolean("enviado") ? "Enviado" : "Preparado, não confirmado") : (h.optBoolean("aplicado") ? "Registrado" : "Desfeito");
+            l.addView(text(brl(h.optLong("valor")) + " · " + h.optString("dest"), 18, Color.WHITE));
+            l.addView(text(new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", new Locale("pt", "BR")).format(new Date(h.optLong("quando")))
+                    + "\n" + h.optString("origem") + " · " + status, 15, MUTED));
+            if (isPix) {
+                if (!h.optBoolean("enviado")) l.addView(button("Marcar como enviado", ACCENT, () ->
+                        new AlertDialog.Builder(this).setMessage("Descontar " + brl(h.optLong("total")) + " do saldo/limite no app também?")
+                                .setPositiveButton("Sim, descontar", (d, w) -> { put(h, "enviado", true); apply(h, 1); save(); render(); })
+                                .setNeutralButton("Só marcar", (d, w) -> { put(h, "enviado", true); save(); render(); })
+                                .setNegativeButton("Cancelar", null).show()));
+                l.addView(button("Repetir este Pix", 0xFF2A303B, () -> {
+                    draftDest = h.optString("codigo"); draftValue = Core.plain(h.optLong("valor")); go(this::pix);
+                }));
+            }
+            if (h.optBoolean("aplicado")) l.addView(button("Desfazer lançamento", 0xFF2A303B, () ->
+                    confirm("Devolver o valor ao saldo/limite?", () -> {
+                        apply(h, -1);
+                        if (isPix) put(h, "enviado", false);
+                        save();
+                        render();
+                    })));
+        }
+        if (all.isEmpty()) line("Nada por aqui ainda.", MUTED);
+    }
+
+    // ---------- ajustes e backup ----------
+
+    private void settings() {
+        title("Ajustes");
+        JSONObject cfg = data.optJSONObject("cfg");
+        CheckBox lock = check("Pedir biometria/PIN ao abrir", cfg.optBoolean("lock", true));
+        if (!getSystemService(KeyguardManager.class).isDeviceSecure())
+            line("Seu celular não tem bloqueio de tela, então a trava não funciona. Ative um PIN no Android.", BAD);
+        EditText min = field("Avisar quando o saldo ficar abaixo de", Core.plain(cfg.optLong("min")), true);
+        add("Salvar", () -> {
+            put(cfg, "min", zero(cents(min)));
+            put(cfg, "lock", lock.isChecked());
+            save();
+            toast("Salvo");
+        });
+        section("Backup");
+        line("O arquivo JSON NÃO é criptografado e contém seus dados financeiros. Guarde em lugar seguro.", WARN);
+        add("Exportar backup", () -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_EXPORT));
+        add("Importar backup", () -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_IMPORT));
+        page.addView(button("Apagar todos os dados", 0xFF7F1D1D, () -> confirm("Apagar TUDO? Não dá para desfazer.", () ->
+                confirm("Tem certeza mesmo?", () -> {
+                    try { data = Store.empty(); } catch (JSONException e) { throw new IllegalArgumentException(e.getMessage()); }
+                    save();
+                    stack.clear();
+                    go(this::home);
+                }))));
+    }
+
+    private void document(String action, int req) {
+        Intent i = new Intent(action).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(req == REQ_EXPORT ? "application/json" : "*/*");
+        if (req == REQ_EXPORT) i.putExtra(Intent.EXTRA_TITLE, "parcelai-backup-" + LocalDate.now() + ".json");
+        startActivityForResult(i, req);
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] p, int[] r) {
+        if (req != REQ_SCAN) return;
+        if (r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) scan();
+        else toast("Sem permissão da câmera. Cole o código em vez de escanear.");
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent i) {
+        if (req == REQ_UNLOCK) { prompting = false; if (res == RESULT_OK) opened(); return; }
+        if (res != RESULT_OK || i == null || data == null) return;
+        if (req == REQ_SCAN) {
+            draftDest = i.getStringExtra("qr");
+            render();
+            return;
+        }
+        Uri uri = i.getData();
+        try {
+            if (req == REQ_EXPORT) {
+                try (OutputStream o = getContentResolver().openOutputStream(uri, "wt")) {
+                    o.write(data.toString(2).getBytes(StandardCharsets.UTF_8));
+                }
+                toast("Backup salvo");
+            } else {
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    byte[] buf = new byte[8192];
+                    for (int n; (n = in.read(buf)) > 0; ) {
+                        b.write(buf, 0, n);
+                        if (b.size() > 5_000_000) throw new IllegalArgumentException("Arquivo grande demais");
+                    }
+                }
+                JSONObject d = new JSONObject(b.toString("UTF-8"));
+                for (String k : new String[]{"banks", "cards", "boxes", "history", "favs"}) {
+                    JSONArray a = d.getJSONArray(k);
+                    for (int n = 0; n < a.length(); n++) a.getJSONObject(n);
+                }
+                d.getJSONObject("cfg");
+                JSONArray cards = d.getJSONArray("cards");
+                for (int n = 0; n < cards.length(); n++) {
+                    String date = cards.getJSONObject(n).optString("data");
+                    if (!date.isEmpty()) LocalDate.parse(date);
+                }
+                confirm("Substituir TODOS os dados pelos do backup?", () -> {
+                    data = d;
+                    save();
+                    stack.clear();
+                    go(this::home);
+                });
+            }
+        } catch (Exception e) {
+            toast("Falhou: arquivo inválido ou sem acesso");
+        }
+    }
+}
