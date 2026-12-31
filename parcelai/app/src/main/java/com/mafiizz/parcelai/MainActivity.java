@@ -715,7 +715,11 @@ public class MainActivity extends Activity {
         add("Abrir carteira", this::wallet);
     }
 
-    private void wallet() { open("com.google.android.apps.walletnfcrel", "Google Wallet"); }
+    private void wallet() {
+        Intent i = getPackageManager().getLaunchIntentForPackage("com.google.android.apps.walletnfcrel");
+        if (i == null) toast("Google Wallet não encontrado neste celular.");
+        else startActivity(i);
+    }
 
     private long daysToDue(JSONObject c) {
         LocalDate d = Core.dueFor(LocalDate.now(), c.optInt("fecha"), c.optInt("venc"));
