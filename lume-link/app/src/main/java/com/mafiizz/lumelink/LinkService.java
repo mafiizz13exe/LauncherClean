@@ -291,19 +291,14 @@ public class LinkService extends Service {
     private void startStreaming() {
         if (proj == null || !active) return;
         if (vd == null) {
-            DisplayMetrics dm = new DisplayMetrics();
-            ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
-            float sc = Math.min(1f, 1280f / Math.max(dm.widthPixels, dm.heightPixels));
-            cw = ((int) (dm.widthPixels * sc)) & ~15;
-            ch = ((int) (dm.heightPixels * sc)) & ~1;
-            dpi = dm.densityDpi;
+            int[] size = captureSize();
+            cw = size[0];
+            ch = size[1];
             try {
-                reader = ImageReader.newInstance(cw, ch, PixelFormat.RGBA_8888, 2);
-                reader.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
-                    @Override public void onImageAvailable(ImageReader r) { onImage(r); }
-                }, capH);
+                reader = newReader();
                 vd = proj.createVirtualDisplay("lume", cw, ch, dpi,
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, capH);
+                ((DisplayManager) getSystemService(DISPLAY_SERVICE)).registerDisplayListener(rotation, capH);
             } catch (Exception e) {
                 status = "Falha ao capturar a tela";
                 return;
@@ -312,6 +307,48 @@ public class LinkService extends Service {
         streaming = true;
         startAudio();
     }
+
+    /** Tamanho da captura na posição atual do celular (em pé ou deitado). */
+    @SuppressWarnings("deprecation")
+    private int[] captureSize() {
+        DisplayMetrics dm = new DisplayMetrics();
+        ((DisplayManager) getSystemService(DISPLAY_SERVICE))
+                .getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(dm);
+        float sc = Math.min(1f, 1280f / Math.max(dm.widthPixels, dm.heightPixels));
+        dpi = dm.densityDpi;
+        return new int[]{((int) (dm.widthPixels * sc)) & ~15, ((int) (dm.heightPixels * sc)) & ~1};
+    }
+
+    private ImageReader newReader() {
+        ImageReader r = ImageReader.newInstance(cw, ch, PixelFormat.RGBA_8888, 2);
+        r.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+            @Override public void onImageAvailable(ImageReader x) { onImage(x); }
+        }, capH);
+        return r;
+    }
+
+    /** Ao girar o celular, redimensiona a captura (roda na thread de captura). */
+    private final DisplayManager.DisplayListener rotation = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) { }
+        @Override public void onDisplayRemoved(int id) { }
+        @Override public void onDisplayChanged(int id) {
+            if (id != android.view.Display.DEFAULT_DISPLAY || vd == null) return;
+            int[] size = captureSize();
+            if (size[0] == cw && size[1] == ch) return;
+            cw = size[0];
+            ch = size[1];
+            try {
+                ImageReader old = reader;
+                reader = newReader();
+                // redimensiona a mesma captura: o Android 14 não deixa criar outra
+                vd.resize(cw, ch, dpi);
+                vd.setSurface(reader.getSurface());
+                old.close();
+            } catch (Exception e) {
+                status = "Falha ao girar a captura";
+            }
+        }
+    };
 
     /** Captura o som do celular e manda para a TV; opcionalmente silencia o celular. */
     private void startAudio() {
@@ -442,6 +479,7 @@ public class LinkService extends Service {
         out = null;
         try { if (sock != null) sock.close(); } catch (Exception ignored) { }
         sock = null;
+        try { ((DisplayManager) getSystemService(DISPLAY_SERVICE)).unregisterDisplayListener(rotation); } catch (Exception ignored) { }
         try { if (vd != null) vd.release(); } catch (Exception ignored) { }
         vd = null;
         try { if (reader != null) reader.close(); } catch (Exception ignored) { }
