@@ -46,7 +46,9 @@ public class MainActivity extends Activity {
             {"bradesco", "com.bradesco"}, {"santander", "com.santander.app"}, {"caixa", "br.com.gabba.Caixa"},
             {"banco do brasil", "br.com.bb.android"}, {"picpay", "com.picpay"}, {"pagbank", "br.com.uol.ps.myaccount"}};
 
-    private JSONObject data;
+    private JSONObject data, pluggy;
+    private boolean syncing;
+    private int generation; // muda quando dados ou credenciais são apagados/trocados
     private final List<Runnable> stack = new ArrayList<>();
     private LinearLayout page, nav;
     private ScrollView scroll;
@@ -64,6 +66,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(BG);
         try {
             data = Store.load(this);
+            pluggy = Store.loadPluggy(this);
             if (!new java.io.File(getFilesDir(), "dados.bin").exists()) Store.save(this, data);
         } catch (Exception e) {
             // Não sobrescreve o arquivo: melhor parar do que perder dados.
@@ -115,6 +118,7 @@ public class MainActivity extends Activity {
                 && getSystemService(KeyguardManager.class).isDeviceSecure() && !unlocked;
         lockView.setVisibility(need ? View.VISIBLE : View.GONE);
         if (need) unlock();
+        else autoSync();
     }
 
     @Override protected void onStop() {
@@ -127,6 +131,7 @@ public class MainActivity extends Activity {
         prompting = false;
         leftAt = 0;
         lockView.setVisibility(View.GONE);
+        autoSync();
     }
 
     @SuppressWarnings("deprecation")
@@ -259,6 +264,7 @@ public class MainActivity extends Activity {
     private void go(Runnable r) { stack.add(r); render(); }
     private void back() { if (stack.size() > 1) stack.remove(stack.size() - 1); render(); }
     private void render() {
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         page.removeAllViews();
         stack.get(stack.size() - 1).run();
         scroll.scrollTo(0, 0);
@@ -348,6 +354,10 @@ public class MainActivity extends Activity {
         for (String[] x : totals) { t.addView(text(x[0], 15, MUTED)); t.addView(text(x[1], 26, Color.WHITE)); }
         for (String f : foreign) t.addView(text(f, 15, MUTED));
         for (String a : alerts) line("⚠ " + a, a.contains("VENCIDA") ? BAD : WARN);
+        add(syncing ? "Sincronizando…" : "Sincronizar agora", () -> {
+            if (configured()) sync();
+            else go(this::openFinance);
+        });
         add("Novo Pix", () -> { draftDest = ""; draftValue = ""; go(this::pix); });
         add("Pagar por aproximação", () -> go(this::tap));
         add("Adicionar banco/cartão", () -> { stack.clear(); go(this::banks); });
@@ -357,6 +367,7 @@ public class MainActivity extends Activity {
             l.addView(text(b.optString("nome"), 18, Color.WHITE));
             l.addView(text(balance(b), 22, Color.WHITE));
             age(l, b);
+            badge(l, b);
             l.setOnClickListener(v -> quickBalance(b));
         }
         line("Toque numa conta para atualizar o saldo.", MUTED);
@@ -365,8 +376,7 @@ public class MainActivity extends Activity {
     private void age(LinearLayout l, JSONObject b) {
         if (!b.has("quando")) return;
         long days = (System.currentTimeMillis() - b.optLong("quando")) / 86_400_000L;
-        String when = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", new Locale("pt", "BR")).format(new Date(b.optLong("quando")));
-        l.addView(text(days >= 3 ? "Atualizado há " + days + " dias (" + when + ")" : "Atualizado em " + when, 14, days >= 3 ? WARN : MUTED));
+        l.addView(text("Atualizado " + when(b.optLong("quando")) + (days >= 3 ? " (há " + days + " dias)" : ""), 14, days >= 3 ? WARN : MUTED));
     }
 
     private void quickBalance(JSONObject b) {
@@ -396,6 +406,9 @@ public class MainActivity extends Activity {
             l.addView(text(b.optString("nome") + " · " + b.optString("tipo"), 19, Color.WHITE));
             l.addView(text(balance(b), 18, Color.WHITE));
             age(l, b);
+            badge(l, b);
+            if (data.optJSONObject("tx") != null && data.optJSONObject("tx").has(id))
+                l.addView(button("Ver extrato (30 dias)", 0xFF2A303B, () -> go(() -> statement(b))));
             l.addView(button("Editar conta", 0xFF2A303B, () -> go(() -> bankForm(b))));
             for (JSONObject c : list("cards")) {
                 if (!c.optString("bank").equals(id)) continue;
@@ -406,9 +419,11 @@ public class MainActivity extends Activity {
                     l.addView(text("Disponível " + brl(avail(c)) + " de " + brl(c.optLong("limite")) + "\nFatura " + brl(c.optLong("fatura"))
                             + (c.optString("data").isEmpty() ? "" : " · vence " + LocalDate.parse(c.optString("data")).format(Core.BR)), 15, MUTED));
                     bar(l, c.optLong("usado"), c.optLong("limite"));
+                    if (b.optBoolean("auto")) l.addView(text(manualFields(c), 14, MUTED));
                     if (c.optLong("fatura") > 0) l.addView(button("Marcar fatura como paga", 0xFF2A303B, () ->
                             confirm("Fatura de " + brl(c.optLong("fatura")) + " já foi paga? O limite será liberado.", () -> {
                                 put(c, "usado", Math.max(0, c.optLong("usado") - c.optLong("fatura")));
+                                put(c, "paga", c.optString("data"));
                                 put(c, "fatura", 0L);
                                 put(c, "data", null);
                                 save();
@@ -566,6 +581,212 @@ public class MainActivity extends Activity {
             remove("boxes", "id", o.optString("id"));
             saveBack();
         })));
+    }
+
+    // ---------- Open Finance (somente leitura) ----------
+
+    private static String when(long ms) {
+        java.time.ZonedDateTime t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault());
+        String hour = t.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+        if (t.toLocalDate().equals(LocalDate.now())) return "hoje às " + hour;
+        if (t.toLocalDate().equals(LocalDate.now().minusDays(1))) return "ontem às " + hour;
+        return "em " + t.toLocalDate().format(Core.BR) + " às " + hour;
+    }
+
+    private void badge(LinearLayout l, JSONObject b) {
+        boolean auto = b.optBoolean("auto");
+        l.addView(text(auto ? "● Automático (Pluggy)" : "○ Manual", 14, auto ? 0xFF34D399 : MUTED));
+        if (!b.optString("pluggy").isEmpty()) {
+            try { l.addView(text("Banco lido pela Pluggy " + when(Instant.parse(b.optString("pluggy")).toEpochMilli()), 13, MUTED)); }
+            catch (java.time.format.DateTimeParseException ignored) { }
+        }
+        if (!b.optString("erro").isEmpty()) l.addView(text("⚠ " + b.optString("erro"), 15, BAD));
+    }
+
+    private static String manualFields(JSONObject c) {
+        String auto = String.valueOf(c.optJSONArray("auto"));
+        List<String> m = new ArrayList<>();
+        if (!auto.contains("\"limite\"")) m.add("limite");
+        if (!auto.contains("\"usado\"")) m.add("limite usado");
+        if (!auto.contains("\"fatura\"")) m.add("fatura");
+        return m.isEmpty() ? "Limite e fatura automáticos" : "Manual: " + String.join(", ", m);
+    }
+
+    private void statement(JSONObject b) {
+        title("Extrato · " + b.optString("nome"));
+        JSONArray a = data.optJSONObject("tx") == null ? null : data.optJSONObject("tx").optJSONArray(b.optString("id"));
+        if (a == null || a.length() == 0) line("Nenhum lançamento nos últimos 30 dias.", MUTED);
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject t = a.optJSONObject(i);
+            LinearLayout l = box(null);
+            l.addView(text((t.optBoolean("entrada") ? "+ " : "- ") + Core.money(t.optLong("valor"), t.optString("moeda")), 18, Color.WHITE));
+            l.addView(text(LocalDate.parse(t.optString("data")).format(Core.BR) + (t.optBoolean("cartao") ? " · cartão" : "")
+                    + "\n" + t.optString("desc"), 15, MUTED));
+        }
+    }
+
+    private static JSONObject emptyPluggy() {
+        JSONObject o = new JSONObject();
+        put(o, "items", new JSONArray());
+        return o;
+    }
+
+    private boolean configured() {
+        return !pluggy.optString("id").isEmpty() && !pluggy.optString("secret").isEmpty() && pluggy.optJSONArray("items").length() > 0;
+    }
+
+    private void autoSync() {
+        if (data != null && configured() && System.currentTimeMillis() - data.optJSONObject("cfg").optLong("sync") >= 6 * 3_600_000L) sync();
+    }
+
+    private void refresh() { if (stack.size() == 1) render(); }
+
+    private void sync() {
+        if (syncing) return;
+        syncing = true;
+        final int gen = generation;
+        final String id = pluggy.optString("id"), secret = pluggy.optString("secret");
+        final List<String[]> items = new ArrayList<>();
+        JSONArray a = pluggy.optJSONArray("items");
+        for (int i = 0; i < a.length(); i++)
+            items.add(new String[]{a.optJSONObject(i).optString("item"), a.optJSONObject(i).optString("bank")});
+        put(data.optJSONObject("cfg"), "sync", System.currentTimeMillis());
+        save();
+        refresh();
+        new Thread(() -> {
+            Pluggy api = new Pluggy(Pluggy.network());
+            String authError = null;
+            try { api.auth(id, secret); }
+            catch (Pluggy.Failure e) { authError = e.getMessage(); }
+            for (String[] item : items) {
+                JSONObject result = null;
+                String error = authError;
+                if (error == null) {
+                    try { result = api.fetch(item[0], LocalDate.now()); }
+                    catch (Pluggy.Failure e) { error = e.getMessage(); }
+                    catch (RuntimeException e) { error = "Falha ao ler este banco."; }
+                }
+                final JSONObject r = result;
+                final String msg = error;
+                runOnUiThread(() -> {
+                    if (gen != generation) return;
+                    JSONObject b = find("banks", item[1]);
+                    if (b == null) return;
+                    if (r == null) put(b, "erro", msg); // dados antigos ficam como estão
+                    else {
+                        try { Sync.apply(data, item[1], r, System.currentTimeMillis(), LocalDate.now()); }
+                        catch (JSONException e) { put(b, "erro", "Resposta inesperada da Pluggy."); }
+                    }
+                    save();
+                });
+            }
+            runOnUiThread(() -> {
+                syncing = false;
+                if (isDestroyed()) return;
+                refresh();
+                toast("Sincronização terminada");
+            });
+        }).start();
+    }
+
+    private void forgetAuto(String bankId) {
+        JSONObject b = find("banks", bankId);
+        if (b != null) for (String k : new String[]{"auto", "sync", "pluggy", "erro"}) b.remove(k);
+        for (JSONObject c : list("cards"))
+            if (c.optString("bank").equals(bankId)) { c.remove("auto"); c.remove("pluggy"); c.remove("paga"); }
+    }
+
+    private void openFinance() {
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        title("Open Finance (Pluggy)");
+        line("Somente leitura: o app não move dinheiro, não faz Pix pela API e não paga fatura. Nunca peça nem digite senha de banco aqui.", WARN);
+        section("Passo a passo");
+        line("1. Abra passport.pluggy.ai e crie sua conta.\n"
+                + "2. Conecte cada banco, autorizando no app do próprio banco.\n"
+                + "3. Entre em Acesso via API, ative e marque as conexões.\n"
+                + "4. Copie o Client ID e o Client Secret (o Secret aparece uma vez só).\n"
+                + "5. Em cada conexão disponível na API, copie o itemId.\n"
+                + "6. Cole abaixo e toque em Sincronizar agora.", Color.WHITE);
+        add("Abrir Pluggy Passport", () -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://passport.pluggy.ai"))); }
+            catch (android.content.ActivityNotFoundException e) { toast("Nenhum navegador encontrado"); }
+        });
+        line("A Pluggy atualiza as conexões do Passport a cada 24 horas; sincronizar no app não força o banco a atualizar. A Revolut segue manual.", MUTED);
+
+        section("Credenciais");
+        EditText id = field("Client ID", pluggy.optString("id"), false);
+        boolean saved = !pluggy.optString("secret").isEmpty();
+        EditText secret = field(saved ? "Client Secret (salvo; vazio mantém)" : "Client Secret", "", false);
+        secret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        add("Salvar credenciais", () -> {
+            if (s(id).isEmpty() || (s(secret).isEmpty() && !saved)) throw new IllegalArgumentException("Cole o Client ID e o Client Secret");
+            put(pluggy, "id", s(id));
+            if (!s(secret).isEmpty()) put(pluggy, "secret", s(secret));
+            Store.savePluggy(this, pluggy);
+            toast("Salvo, criptografado neste aparelho");
+            render();
+        });
+
+        section("Bancos conectados");
+        JSONArray items = pluggy.optJSONArray("items");
+        for (int i = 0; i < items.length(); i++) {
+            final int index = i;
+            JSONObject it = items.optJSONObject(i);
+            LinearLayout l = box(null);
+            l.addView(text(it.optString("nome") + " → " + bankName(it.optString("bank")), 18, Color.WHITE));
+            JSONObject b = find("banks", it.optString("bank"));
+            if (b != null) badge(l, b);
+            l.addView(button("Remover conexão", 0xFF7F1D1D, () -> confirm("Remover? Os valores atuais ficam, como manuais.", () -> {
+                generation++;
+                forgetAuto(it.optString("bank"));
+                items.remove(index);
+                Store.savePluggy(this, pluggy);
+                save();
+                render();
+            })));
+        }
+        EditText name = field("Apelido (ex.: C6, Neon, PicPay)", "", false);
+        EditText item = field("itemId", "", false);
+        List<String> options = new ArrayList<>();
+        options.add("Criar banco com o apelido");
+        for (JSONObject b : list("banks")) options.add(b.optString("nome"));
+        Spinner target = select("Ligar a qual banco", options, 0);
+        add("Adicionar conexão", () -> {
+            if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o apelido");
+            if (!s(item).matches("[0-9a-fA-F-]{36}")) throw new IllegalArgumentException("itemId inválido (36 caracteres)");
+            int pos = target.getSelectedItemPosition();
+            String bankId = pos > 0 ? list("banks").get(pos - 1).optString("id") : Store.id();
+            for (int i = 0; i < items.length(); i++) {
+                if (items.optJSONObject(i).optString("item").equals(s(item))) throw new IllegalArgumentException("Esse itemId já está cadastrado");
+                if (items.optJSONObject(i).optString("bank").equals(bankId)) throw new IllegalArgumentException("Esse banco já tem uma conexão");
+            }
+            if (pos == 0) {
+                JSONObject b = new JSONObject();
+                put(b, "id", bankId); put(b, "nome", s(name)); put(b, "tipo", "Corrente"); put(b, "moeda", "BRL"); put(b, "cor", "#22C55E");
+                data.optJSONArray("banks").put(b);
+                save();
+            }
+            JSONObject it = new JSONObject();
+            put(it, "nome", s(name)); put(it, "item", s(item)); put(it, "bank", bankId);
+            items.put(it);
+            Store.savePluggy(this, pluggy);
+            render();
+        });
+        add("Sincronizar agora", () -> {
+            if (!configured()) throw new IllegalArgumentException("Salve as credenciais e adicione um banco");
+            sync();
+            stack.clear();
+            go(this::home);
+        });
+        page.addView(button("Apagar credenciais da Pluggy", 0xFF7F1D1D, () ->
+                confirm("Apagar Client ID, Secret e conexões deste aparelho? Os valores ficam, como manuais.", () -> {
+                    generation++;
+                    for (JSONObject b : list("banks")) forgetAuto(b.optString("id"));
+                    Store.deletePluggy(this);
+                    pluggy = emptyPluggy();
+                    save();
+                    render();
+                })));
     }
 
     // ---------- Pix ----------
@@ -876,12 +1097,16 @@ public class MainActivity extends Activity {
             save();
             toast("Salvo");
         });
+        add("Open Finance (Pluggy)", () -> go(this::openFinance));
         section("Backup");
         line("O arquivo JSON NÃO é criptografado e contém seus dados financeiros. Guarde em lugar seguro.", WARN);
         add("Exportar backup", () -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_EXPORT));
         add("Importar backup", () -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_IMPORT));
         page.addView(button("Apagar todos os dados", 0xFF7F1D1D, () -> confirm("Apagar TUDO? Não dá para desfazer.", () ->
                 confirm("Tem certeza mesmo?", () -> {
+                    generation++;
+                    Store.deletePluggy(this);
+                    pluggy = emptyPluggy();
                     try { data = Store.empty(); } catch (JSONException e) { throw new IllegalArgumentException(e.getMessage()); }
                     save();
                     stack.clear();
@@ -938,6 +1163,7 @@ public class MainActivity extends Activity {
                     if (!date.isEmpty()) LocalDate.parse(date);
                 }
                 confirm("Substituir TODOS os dados pelos do backup?", () -> {
+                    generation++;
                     data = d;
                     save();
                     stack.clear();

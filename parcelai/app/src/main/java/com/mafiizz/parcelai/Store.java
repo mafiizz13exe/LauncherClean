@@ -23,6 +23,8 @@ import javax.crypto.spec.GCMParameterSpec;
 /** Um JSON criptografado com AES-GCM; a chave fica no Android Keystore e não sai do aparelho. */
 final class Store {
     private static File file(Context c) { return new File(c.getFilesDir(), "dados.bin"); }
+    // Credenciais da Pluggy em arquivo separado: não entram no backup JSON.
+    private static File secretFile(Context c) { return new File(c.getFilesDir(), "pluggy.bin"); }
 
     private static SecretKey key() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
@@ -38,23 +40,37 @@ final class Store {
     }
 
     static JSONObject load(Context c) throws Exception {
-        if (!file(c).exists()) return seed();
-        byte[] all = Files.readAllBytes(file(c).toPath());
+        return file(c).exists() ? read(file(c)) : seed();
+    }
+
+    static JSONObject loadPluggy(Context c) throws Exception {
+        return secretFile(c).exists() ? read(secretFile(c)) : new JSONObject().put("items", new JSONArray());
+    }
+
+    static void deletePluggy(Context c) {
+        if (secretFile(c).exists() && !secretFile(c).delete()) throw new IllegalStateException("Não foi possível apagar");
+    }
+
+    static void save(Context c, JSONObject d) { write(c, file(c), d); }
+    static void savePluggy(Context c, JSONObject d) { write(c, secretFile(c), d); }
+
+    private static JSONObject read(File f) throws Exception {
+        byte[] all = Files.readAllBytes(f.toPath());
         Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
         ci.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Arrays.copyOfRange(all, 0, 12)));
         return new JSONObject(new String(ci.doFinal(all, 12, all.length - 12), StandardCharsets.UTF_8));
     }
 
-    static void save(Context c, JSONObject d) {
+    private static void write(Context c, File target, JSONObject d) {
         try {
             Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
             ci.init(Cipher.ENCRYPT_MODE, key());
             byte[] iv = ci.getIV(), enc = ci.doFinal(d.toString().getBytes(StandardCharsets.UTF_8));
             byte[] all = Arrays.copyOf(iv, iv.length + enc.length);
             System.arraycopy(enc, 0, all, iv.length, enc.length);
-            File tmp = new File(c.getFilesDir(), "dados.tmp");
+            File tmp = new File(c.getFilesDir(), target.getName() + ".tmp");
             Files.write(tmp.toPath(), all);
-            if (!tmp.renameTo(file(c))) throw new IllegalStateException("falha ao gravar");
+            if (!tmp.renameTo(target)) throw new IllegalStateException("falha ao gravar");
         } catch (Exception e) {
             throw new RuntimeException("Não foi possível salvar os dados", e);
         }
