@@ -1,0 +1,69 @@
+name: Build Parcelaí Pessoal
+on:
+  push:
+    branches: [parcelai-pessoal]
+    paths: ['parcelai/**', '.github/workflows/build-parcelai.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.9 }
+      - name: Testar regras e compilar
+        working-directory: parcelai
+        shell: bash
+        run: |
+          set -o pipefail
+          {
+            javac -encoding UTF-8 -d /tmp/t app/src/main/java/com/mafiizz/parcelai/Core.java tests/CoreTest.java &&
+            java -cp /tmp/t CoreTest &&
+            gradle assembleRelease --no-daemon
+          } 2>&1 | tee ../build-parcelai.log
+          cp app/build/outputs/apk/release/*.apk ../ParcelaiPessoal.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: ParcelaiPessoal, path: ParcelaiPessoal.apk }
+      - name: Publicar na aba Releases (link fixo)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete parcelai-pessoal --cleanup-tag -y || true
+          gh release create parcelai-pessoal ParcelaiPessoal.apk --target "$GITHUB_SHA" \
+            --title "Parcelaí Pessoal" --notes "APK de teste. Build ${{ github.run_number }}." --latest=false
+      - name: Habilitar KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Testar telas no emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: mkdir -p shots && bash -c 'set -o pipefail; python3 parcelai/tests/e2e.py ParcelaiPessoal.apk 2>&1 | tee e2e.log'
+      - name: Salvar resultado (branch ci-log-parcelai)
+        if: always()
+        run: |
+          rm -rf /tmp/out && mkdir -p /tmp/out
+          cp e2e.log shots/*.png /tmp/out/ 2>/dev/null || true
+          grep -E "error:|FAILED|AssertionError|Exception|What went wrong|Core OK" -A4 build-parcelai.log | head -200 > /tmp/out/build.log || true
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git checkout --orphan ci-log-parcelai
+          git rm -rf . > /dev/null 2>&1 || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp /tmp/out/* .
+          git add -A
+          git commit -m "resultado do build ${{ github.run_number }}" > /dev/null
+          git push -f origin ci-log-parcelai
