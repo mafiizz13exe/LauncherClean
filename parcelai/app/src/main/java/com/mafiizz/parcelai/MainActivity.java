@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
     private static final int BG = 0xFF0F1115, CARD = 0xFF1A1E26, ACCENT = 0xFF0F766E, MUTED = 0xFF9AA4B2, WARN = 0xFFFBBF24, BAD = 0xFFF87171;
     private static final int REQ_SCAN = 1, REQ_EXPORT = 2, REQ_IMPORT = 3, REQ_UNLOCK = 4;
     private static final String[][] APPS = {
-            {"mercado", "com.mercadopago.wallet"}, {"revolut", "com.revolut.revolut"}, {"c6", "com.c6bank.app"},
+            {"mercado", "com.mercadopago.wallet"}, {"neon", "br.com.neon"}, {"revolut", "com.revolut.revolut"}, {"c6", "com.c6bank.app"},
             {"nubank", "com.nu.production"}, {"inter", "br.com.intermedium"}, {"itau", "com.itau"}, {"itaú", "com.itau"},
             {"bradesco", "com.bradesco"}, {"santander", "com.santander.app"}, {"caixa", "br.com.gabba.Caixa"},
             {"banco do brasil", "br.com.bb.android"}, {"picpay", "com.picpay"}, {"pagbank", "br.com.uol.ps.myaccount"}};
@@ -55,7 +55,10 @@ public class MainActivity extends Activity {
     private View lockView;
     private boolean unlocked, prompting;
     private long leftAt;
-    private String draftDest = "", draftValue = "";
+    private String draftDest = "", draftValue = "", draftName = "", draftCity = "", draftDesc = "", draftCode = "";
+    private int draftType;
+    private String pendingId; // pagamento aberto no banco, aguardando você voltar
+    private boolean wentToBank;
     private String filterMonth = "Todos", filterBank = "Todos";
 
     // ---------- ciclo de vida e trava ----------
@@ -67,6 +70,7 @@ public class MainActivity extends Activity {
         try {
             data = Store.load(this);
             pluggy = Store.loadPluggy(this);
+            if (Store.migrate(data)) Store.save(this, data);
             if (!new java.io.File(getFilesDir(), "dados.bin").exists()) Store.save(this, data);
         } catch (Exception e) {
             // Não sobrescreve o arquivo: melhor parar do que perder dados.
@@ -118,11 +122,12 @@ public class MainActivity extends Activity {
                 && getSystemService(KeyguardManager.class).isDeviceSecure() && !unlocked;
         lockView.setVisibility(need ? View.VISIBLE : View.GONE);
         if (need) unlock();
-        else autoSync();
+        else { autoSync(); askPaid(); }
     }
 
     @Override protected void onStop() {
         super.onStop();
+        if (pendingId != null) wentToBank = true;
         if (unlocked || leftAt == 0) leftAt = SystemClock.elapsedRealtime();
     }
 
@@ -132,6 +137,7 @@ public class MainActivity extends Activity {
         leftAt = 0;
         lockView.setVisibility(View.GONE);
         autoSync();
+        askPaid();
     }
 
     @SuppressWarnings("deprecation")
@@ -358,7 +364,11 @@ public class MainActivity extends Activity {
             if (configured()) sync();
             else go(this::openFinance);
         });
-        add("Novo Pix", () -> { draftDest = ""; draftValue = ""; go(this::pix); });
+        add("Novo Pix", () -> {
+            draftDest = draftValue = draftName = draftCity = draftDesc = "";
+            draftType = 0;
+            go(this::pix);
+        });
         add("Pagar por aproximação", () -> go(this::tap));
         add("Adicionar banco/cartão", () -> { stack.clear(); go(this::banks); });
         section("Saldos");
@@ -789,41 +799,111 @@ public class MainActivity extends Activity {
                 })));
     }
 
+    private void bankApps() {
+        title("Apps dos bancos");
+        line("Nome do pacote Android aberto em “Pagar com”. Vazio volta ao padrão.", MUTED);
+        Map<JSONObject, EditText> fields = new LinkedHashMap<>();
+        for (JSONObject b : list("banks")) {
+            String current = appOf(b);
+            fields.put(b, field("App de " + b.optString("nome"), current == null ? "" : current, false));
+        }
+        add("Salvar apps", () -> {
+            for (Map.Entry<JSONObject, EditText> f : fields.entrySet()) {
+                String p = s(f.getValue());
+                if (!p.isEmpty() && !p.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) throw new IllegalArgumentException("Pacote inválido: " + p);
+                put(f.getKey(), "pkg", p.isEmpty() || p.equals(packageFor(f.getKey().optString("nome"))) ? null : p);
+            }
+            save();
+            toast("Salvo");
+            back();
+        });
+    }
+
     // ---------- Pix ----------
+
+    private static final List<String> KEY_TYPES = Arrays.asList("Automático", "CPF", "CNPJ", "E-mail", "Telefone", "Aleatória");
+
+    private void notice() {
+        LinearLayout l = box("#FBBF24");
+        l.addView(text("O Parcelaí PREPARA o pagamento; quem executa é o banco. Confira recebedor e valor e confirme no app do banco.", 18, WARN));
+    }
 
     private void pix() {
         title("Novo Pix");
-        line("O app só prepara. Quem envia é você, no app do banco.", WARN);
-        for (JSONObject f : list("favs"))
-            page.addView(button("★ " + f.optString("nome"), 0xFF2A303B, () -> { draftDest = f.optString("dest"); render(); }));
+        notice();
+        JSONArray favs = data.optJSONArray("favs");
+        for (int i = 0; i < favs.length(); i++) {
+            final int index = i;
+            JSONObject f = favs.optJSONObject(i);
+            Button b = button("★ " + f.optString("nome"), 0xFF2A303B, () -> {
+                draftDest = f.optString("dest");
+                draftName = f.optString("recebedor");
+                draftCity = f.optString("cidade");
+                draftType = Math.max(0, KEY_TYPES.indexOf(f.optString("tipo")));
+                render();
+            });
+            b.setOnLongClickListener(v -> {
+                confirm("Remover o recebedor " + f.optString("nome") + "?", () -> { favs.remove(index); save(); render(); });
+                return true;
+            });
+            page.addView(b);
+        }
         EditText dest = field("Chave Pix ou código copia e cola", draftDest, false);
+        Spinner type = select("Tipo de chave", KEY_TYPES, draftType);
+        EditText value = field("Valor (vazio se o código já tiver)", draftValue, true);
+        EditText name = field("Nome do recebedor (opcional)", draftName, false);
+        EditText city = field("Cidade do recebedor (opcional)", draftCity, false);
+        EditText desc = field("Descrição curta (opcional)", draftDesc, false);
+        line("Tipo, nome, cidade e descrição valem só para chave digitada. Código pronto é usado sem alteração.", MUTED);
+        Runnable keep = () -> {
+            draftDest = s(dest); draftValue = s(value); draftName = s(name); draftCity = s(city); draftDesc = s(desc);
+            draftType = type.getSelectedItemPosition();
+        };
+        add("Continuar", () -> {
+            keep.run();
+            String d = draftDest;
+            if (d.isEmpty()) throw new IllegalArgumentException("Informe o destino");
+            if (d.startsWith("000201")) {
+                Core.Pix p = Core.parseBrCode(d);
+                Long v = p.value != null ? p.value : cents(value);
+                if (v == null || v <= 0) throw new IllegalArgumentException("O código não traz valor: informe o valor");
+                String who = !p.name.isEmpty() ? p.name + (p.key.isEmpty() ? "" : " (" + p.key + ")")
+                        : !p.key.isEmpty() ? p.key : "Cobrança por QR Code";
+                draftCode = d; // exatamente como recebido
+                draftDesc = "";
+                String note = p.value == null ? "Este código não traz o valor: digite " + brl(v) + " no app do banco."
+                        : !draftValue.isEmpty() && !p.value.equals(cents(value)) ? "Vale o valor do código, não o que você digitou." : null;
+                if (note != null) toast(note);
+                go(() -> origins(d, who, v));
+                return;
+            }
+            Long v = cents(value);
+            if (v == null || v <= 0) throw new IllegalArgumentException("Informe o valor");
+            Core.Key k = Core.key(d, KEY_TYPES.get(draftType));
+            String code = Core.brCode(k.value, v, draftName, draftCity, draftDesc);
+            String who = draftName.isEmpty() ? k.value : draftName + " (" + k.value + ")";
+            Runnable next = () -> { draftCode = code; go(() -> origins(d, who, v)); };
+            if (k.warning == null) next.run();
+            else confirm(k.warning + " Continuar mesmo assim com " + k.value + "?", next);
+        });
         add("Colar", () -> {
             ClipData c = getSystemService(ClipboardManager.class).getPrimaryClip();
-            if (c != null && c.getItemCount() > 0) dest.setText(String.valueOf(c.getItemAt(0).coerceToText(this)));
+            if (c != null && c.getItemCount() > 0) dest.setText(String.valueOf(c.getItemAt(0).coerceToText(this)).trim());
         });
         add("Escanear QR Code", () -> {
-            draftValue = s(value());
+            keep.run();
             if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
                 requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_SCAN);
             else scan();
         });
-        EditText value = field("Valor (vazio se o código já tiver)", draftValue, true);
-        value.setTag("valor");
-        add("Continuar", () -> {
-            String d = s(dest);
-            if (d.isEmpty()) throw new IllegalArgumentException("Informe o destino");
-            Core.Pix p = d.startsWith("000201") ? Core.parseBrCode(d) : null;
-            Long v = p != null && p.value != null ? p.value : cents(value);
-            if (v == null || v <= 0) throw new IllegalArgumentException("Informe o valor");
-            draftDest = d;
-            draftValue = s(value);
-            String who = p == null ? d : !p.name.isEmpty() ? p.name + (p.key.isEmpty() ? "" : " (" + p.key + ")")
-                    : !p.key.isEmpty() ? p.key : "Cobrança por QR Code";
-            go(() -> origins(d, who, v));
-        });
+        page.addView(button("Salvar recebedor", 0xFF2A303B, () -> {
+            keep.run();
+            if (draftDest.isEmpty()) throw new IllegalArgumentException("Informe a chave antes");
+            favorite(draftName.isEmpty() ? "" : draftName, draftDest);
+        }));
+        line("Segure um recebedor salvo para remover.", MUTED);
     }
 
-    private EditText value() { return (EditText) page.findViewWithTag("valor"); }
     private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), REQ_SCAN); }
 
     private void origins(String dest, String who, long v) {
@@ -882,20 +962,29 @@ public class MainActivity extends Activity {
             line("Destino: " + who, Color.WHITE);
             line("Valor: " + brl(v), Color.WHITE);
             line("Origem: " + origin, Color.WHITE);
-            line("O app NÃO envia o Pix. Cole no app do banco, confira o nome do recebedor e confirme com biometria.", WARN);
-            add("Copiar chave e abrir banco", () -> {
+            notice();
+            if (!draftDesc.isEmpty()) line("Descrição: " + draftDesc, Color.WHITE);
+            add("Pagar com " + bankName, () -> {
                 JSONObject h = new JSONObject();
                 put(h, "id", Store.id()); put(h, "tipo", "pix"); put(h, "quando", System.currentTimeMillis());
-                put(h, "dest", who); put(h, "codigo", dest); put(h, "valor", v); put(h, "total", total); put(h, "parcelas", parts);
+                put(h, "dest", who); put(h, "codigo", dest); put(h, "payload", draftCode); put(h, "desc", draftDesc);
+                put(h, "valor", v); put(h, "total", total); put(h, "parcelas", parts);
                 put(h, "bank", bank.optString("id")); put(h, "card", card == null ? null : card.optString("id")); put(h, "origem", origin);
                 data.optJSONArray("history").put(h);
                 save();
-                copy(dest);
-                open(packageFor(bankName), bankName);
+                copy(draftCode);
+                toast("Código Pix copiado. Cole em Pix copia e cola no app do banco");
+                pendingId = h.optString("id");
+                wentToBank = false;
                 stack.clear();
                 go(this::home);
                 go(this::history);
+                open(appOf(bank), bankName);
             });
+            line("Código que será copiado:", MUTED);
+            TextView code = text(draftCode, 13, MUTED);
+            code.setTextIsSelectable(true);
+            page.addView(code);
             add("Copiar valor", () -> copy(Core.plain(v)));
             add("Salvar destino nos favoritos", () -> favorite(who, dest));
         });
@@ -907,7 +996,9 @@ public class MainActivity extends Activity {
         e.setText(name);
         new AlertDialog.Builder(this).setTitle("Nome do favorito").setView(e).setPositiveButton("Salvar", (d, w) -> {
             JSONObject f = new JSONObject();
+            if (s(e).isEmpty()) { toast("Informe um apelido"); return; }
             put(f, "nome", s(e)); put(f, "dest", dest);
+            put(f, "recebedor", draftName); put(f, "cidade", draftCity); put(f, "tipo", KEY_TYPES.get(draftType));
             data.optJSONArray("favs").put(f);
             save();
         }).setNegativeButton("Cancelar", null).show();
@@ -915,7 +1006,29 @@ public class MainActivity extends Activity {
 
     private void copy(String s) {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Pix", s));
-        toast("Copiado: " + (s.length() > 40 ? s.substring(0, 40) + "…" : s));
+        toast("Copiado");
+    }
+
+    private String appOf(JSONObject bank) {
+        return bank.optString("pkg").isEmpty() ? packageFor(bank.optString("nome")) : bank.optString("pkg");
+    }
+
+    private void askPaid() {
+        if (!wentToBank || pendingId == null) return;
+        JSONObject h = find("history", pendingId);
+        pendingId = null;
+        wentToBank = false;
+        if (h == null || h.optBoolean("enviado")) return;
+        new AlertDialog.Builder(this).setMessage("Você pagou o Pix de " + brl(h.optLong("valor")) + " no banco?")
+                .setPositiveButton("Sim, pagou", (d, w) -> markPaid(h))
+                .setNegativeButton("Ainda não", null).show();
+    }
+
+    private void markPaid(JSONObject h) {
+        new AlertDialog.Builder(this).setMessage("Descontar " + brl(h.optLong("total")) + " do saldo/limite no app também?")
+                .setPositiveButton("Sim, descontar", (d, w) -> { put(h, "enviado", true); apply(h, 1); save(); render(); })
+                .setNeutralButton("Só marcar", (d, w) -> { put(h, "enviado", true); save(); render(); })
+                .setNegativeButton("Cancelar", null).show();
     }
 
     private void open(String pkg, String name) {
@@ -1057,18 +1170,16 @@ public class MainActivity extends Activity {
                     && !(c != null && filterBank.equals("Cartão: " + c.optString("nome")))) continue;
             boolean isPix = h.optString("tipo").equals("pix");
             LinearLayout l = box(null);
-            String status = isPix ? (h.optBoolean("enviado") ? "Enviado" : "Preparado, não confirmado") : (h.optBoolean("aplicado") ? "Registrado" : "Desfeito");
+            String status = isPix ? (h.optBoolean("enviado") ? "Pago" : "Preparado") : (h.optBoolean("aplicado") ? "Registrado" : "Desfeito");
             l.addView(text(brl(h.optLong("valor")) + " · " + h.optString("dest"), 18, Color.WHITE));
             l.addView(text(new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", new Locale("pt", "BR")).format(new Date(h.optLong("quando")))
                     + "\n" + h.optString("origem") + " · " + status, 15, MUTED));
             if (isPix) {
-                if (!h.optBoolean("enviado")) l.addView(button("Marcar como enviado", ACCENT, () ->
-                        new AlertDialog.Builder(this).setMessage("Descontar " + brl(h.optLong("total")) + " do saldo/limite no app também?")
-                                .setPositiveButton("Sim, descontar", (d, w) -> { put(h, "enviado", true); apply(h, 1); save(); render(); })
-                                .setNeutralButton("Só marcar", (d, w) -> { put(h, "enviado", true); save(); render(); })
-                                .setNegativeButton("Cancelar", null).show()));
+                if (!h.optBoolean("enviado")) l.addView(button("Marcar como pago", ACCENT, () -> markPaid(h)));
                 l.addView(button("Repetir este Pix", 0xFF2A303B, () -> {
-                    draftDest = h.optString("codigo"); draftValue = Core.plain(h.optLong("valor")); go(this::pix);
+                    draftDest = h.optString("codigo"); draftValue = Core.plain(h.optLong("valor"));
+                    draftName = draftCity = ""; draftDesc = h.optString("desc"); draftType = 0;
+                    go(this::pix);
                 }));
             }
             if (h.optBoolean("aplicado")) l.addView(button("Desfazer lançamento", 0xFF2A303B, () ->
@@ -1098,6 +1209,7 @@ public class MainActivity extends Activity {
             toast("Salvo");
         });
         add("Open Finance (Pluggy)", () -> go(this::openFinance));
+        add("Apps dos bancos", () -> go(this::bankApps));
         section("Backup");
         line("O arquivo JSON NÃO é criptografado e contém seus dados financeiros. Guarde em lugar seguro.", WARN);
         add("Exportar backup", () -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_EXPORT));

@@ -11,7 +11,7 @@ No celular (Android 8 ou mais novo), abra Releases → **Parcelaí Pessoal** →
 ## Telas
 - **Início:** totais (só contas em BRL; outras moedas aparecem separadas, sem conversão), alertas, saldos (toque para atualizar).
 - **Bancos:** contas, cartões e cofrinhos; marcar fatura como paga.
-- **Novo Pix:** chave, copia e cola ou QR; escolha da origem; simulação de 1 a 12x; copia e abre o banco.
+- **Novo Pix:** chave (gera BR Code estático), copia e cola ou QR (usados sem alteração); recebedores salvos; escolha do banco; “Pagar com” copia o código e abre o app. Pacotes em Ajustes → Apps dos bancos.
 - **Aproximação:** recomenda o cartão (na carteira, vencimento mais distante, menor uso) e abre o Google Wallet.
 - **Histórico:** filtros por mês e banco/cartão, total do mês por cartão, desfazer.
 - **Ajustes:** trava, saldo mínimo, exportar/importar JSON, apagar tudo.

@@ -76,12 +76,28 @@ final class Store {
         }
     }
 
+    /** Uma única vez: inclui Neon e PicPay, sem saldo, se ainda não existirem. */
+    static boolean migrate(JSONObject d) throws JSONException {
+        JSONObject cfg = d.getJSONObject("cfg");
+        if (cfg.optBoolean("v12")) return false;
+        String[][] add = {{"Neon", "#00A8E8"}, {"PicPay", "#22C55E"}};
+        JSONArray banks = d.getJSONArray("banks");
+        for (String[] a : add) {
+            boolean exists = false;
+            for (int i = 0; i < banks.length(); i++)
+                exists |= banks.getJSONObject(i).optString("nome").toLowerCase(java.util.Locale.ROOT).contains(a[0].toLowerCase(java.util.Locale.ROOT));
+            if (!exists) bank(d, a[0], "Pagamento", a[1]);
+        }
+        cfg.put("v12", true);
+        return true;
+    }
+
     static String id() { return UUID.randomUUID().toString().substring(0, 8); }
 
     static JSONObject empty() throws JSONException {
         return new JSONObject().put("banks", new JSONArray()).put("cards", new JSONArray()).put("boxes", new JSONArray())
                 .put("history", new JSONArray()).put("favs", new JSONArray())
-                .put("cfg", new JSONObject().put("lock", true).put("min", 0));
+                .put("cfg", new JSONObject().put("lock", true).put("min", 0).put("v12", true));
     }
 
     /** Cadastro inicial: saldos ficam em branco (sem a chave "saldo"). */

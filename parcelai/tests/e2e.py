@@ -82,8 +82,23 @@ tap("Salvar"); find("CartaoTeste"); step("adicionar cartão")
 tap("Início"); tap("Novo Pix")
 type_in("Chave Pix", "teste@exemplo.com")
 type_in("Valor (vazio", "25")
-tap("Continuar"); tap("Recomendado"); find("NÃO envia"); shot("2-resumo"); step("preparar Pix escolhendo a origem")
-tap("Copiar chave e abrir banco"); find("Preparado, não confirmado"); step("Pix salvo no histórico")
+tap("Continuar"); tap("Recomendado"); find("PREPARA"); shot("2-resumo"); step("preparar Pix escolhendo a origem")
+find("br.gov.bcb.pix"); tap("Pagar com BancoTeste"); find("Preparado"); step("Pix salvo no histórico como preparado")
+
+# aponta o banco de teste para um app que existe no emulador, para testar abrir e voltar
+tap("Ajustes"); tap("Apps dos bancos")
+tap("App de BancoTeste", "EditText"); adb("shell", "input", "text", "com.android.settings"); time.sleep(0.5)
+if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+    adb("shell", "input", "keyevent", "4"); time.sleep(1)
+tap("Salvar apps", "Button")
+tap("Início"); tap("Novo Pix")
+type_in("Chave Pix", "teste@exemplo.com"); type_in("Valor (vazio", "7")
+tap("Continuar", "Button"); tap("Recomendado"); tap("Pagar com BancoTeste"); time.sleep(3)
+assert "com.android.settings" in adb("shell", "dumpsys", "activity", "activities").split("ResumedActivity")[1][:200], "não abriu o app"
+adb("shell", "input", "keyevent", "4"); time.sleep(3)
+find("Você pagou", 1); step("abre o app configurado e pergunta se pagou ao voltar")
+tap("Sim, pagou"); tap("Só marcar"); find("Pago"); step("marcar como pago")
+tap("Início"); find("Neon"); find("PicPay"); step("Neon e PicPay pré-cadastrados após atualizar")
 
 tap("Início"); tap("Pagar por aproximação")
 type_in("Valor da compra", "10")

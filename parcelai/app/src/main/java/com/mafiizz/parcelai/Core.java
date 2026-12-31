@@ -79,6 +79,92 @@ public final class Core {
         return m;
     }
 
+    public static final class Key {
+        public final String value, type, warning; // warning null = parece válida
+        Key(String value, String type, String warning) { this.value = value; this.type = type; this.warning = warning; }
+    }
+
+    /** type: "Automático", "CPF", "CNPJ", "E-mail", "Telefone" ou "Aleatória". Nunca bloqueia: só avisa. */
+    public static Key key(String raw, String type) {
+        String s = raw.trim();
+        String bare = s.replaceAll("[\\s.\\-/()]", "");
+        if (type.equals("Automático")) {
+            if (s.contains("@")) type = "E-mail";
+            else if (s.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) type = "Aleatória";
+            else if (s.startsWith("+") || (s.contains("(") && bare.matches("\\d{10,11}"))) type = "Telefone";
+            else if (bare.matches("(?i)[0-9a-z]{12}\\d{2}")) type = "CNPJ";
+            else if (bare.matches("\\d{11}")) type = cpf(bare) || !bare.matches("[1-9]{2}9\\d{8}") ? "CPF" : "Telefone";
+            else return new Key(s, "?", "Não reconheci o tipo desta chave. Confira antes de pagar.");
+        }
+        switch (type) {
+            case "E-mail": {
+                String e = s.toLowerCase(Locale.ROOT);
+                return new Key(e, type, e.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+") ? null : "E-mail parece inválido.");
+            }
+            case "Aleatória": {
+                String u = s.toLowerCase(Locale.ROOT);
+                return new Key(u, type, u.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}") ? null : "Chave aleatória parece inválida.");
+            }
+            case "Telefone": {
+                String d = bare.replace("+", "");
+                String phone = s.startsWith("+") ? "+" + d : d.length() > 11 && d.startsWith("55") ? "+" + d : "+55" + d;
+                boolean ok = phone.startsWith("+55") ? phone.matches("\\+55[1-9]{2}9\\d{8}") : phone.matches("\\+\\d{8,15}");
+                return new Key(phone, type, ok ? null : "Telefone parece inválido (use DDD + número).");
+            }
+            case "CPF":
+                return new Key(bare, type, cpf(bare) ? null : "CPF com dígito verificador inválido.");
+            default: {
+                String c = bare.toUpperCase(Locale.ROOT);
+                return new Key(c, "CNPJ", cnpj(c) ? null : "CNPJ com dígito verificador inválido.");
+            }
+        }
+    }
+
+    private static int digit(String s, int len, int maxWeight) {
+        int sum = 0, w = 2;
+        for (int i = len - 1; i >= 0; i--) {
+            sum += (s.charAt(i) - '0') * w;
+            w = w == maxWeight ? 2 : w + 1;
+        }
+        int r = sum % 11;
+        return r < 2 ? 0 : 11 - r;
+    }
+
+    static boolean cpf(String s) {
+        return s.matches("\\d{11}") && !s.matches("(\\d)\\1{10}")
+                && digit(s, 9, 11) == s.charAt(9) - '0' && digit(s, 10, 11) == s.charAt(10) - '0';
+    }
+
+    /** Aceita o CNPJ alfanumérico: cada caractere vale o código ASCII menos 48. */
+    static boolean cnpj(String s) {
+        return s.matches("[0-9A-Z]{12}\\d{2}") && !s.matches("(\\d)\\1{13}")
+                && digit(s, 12, 9) == s.charAt(12) - '0' && digit(s, 13, 9) == s.charAt(13) - '0';
+    }
+
+    private static String ascii(String s, int max) {
+        String a = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("[^\\x20-\\x7E]", "").trim();
+        return a.length() > max ? a.substring(0, Math.max(0, max)).trim() : a;
+    }
+
+    private static String field(String id, String value) {
+        return id + String.format(Locale.ROOT, "%02d", value.length()) + value;
+    }
+
+    /** BR Code Pix estático. cents 0 = sem valor. Nome e cidade são obrigatórios no padrão. */
+    public static String brCode(String key, long cents, String name, String city, String description) {
+        if (key.isEmpty() || key.length() > 77 || !key.matches("[\\x21-\\x7E]+"))
+            throw new IllegalArgumentException("Chave com caracteres inválidos ou longa demais");
+        String account = field("00", "br.gov.bcb.pix") + field("01", key);
+        String desc = ascii(description, 95 - account.length());
+        if (!desc.isEmpty()) account += field("02", desc);
+        String n = ascii(name, 25), c = ascii(city, 15);
+        String amount = cents > 0 ? field("54", cents / 100 + "." + String.format(Locale.ROOT, "%02d", cents % 100)) : "";
+        String body = field("00", "01") + field("26", account) + field("52", "0000") + field("53", "986") + amount
+                + field("58", "BR") + field("59", n.isEmpty() ? "RECEBEDOR" : n) + field("60", c.isEmpty() ? "BRASIL" : c)
+                + field("62", field("05", "***")) + "6304";
+        return body + String.format(Locale.ROOT, "%04X", crc16(body));
+    }
+
     public static final class Pix {
         public String key = "", name = "", url = "";
         public Long value;
