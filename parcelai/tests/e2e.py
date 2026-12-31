@@ -17,6 +17,7 @@ def find(txt, scrolls=8, cls=""):
         adb("shell", "input", "swipe", "500", "1500", "500", "800", "300")
         time.sleep(1)
     shot("falha")
+    print("NA TELA:", [n.get("text") for n in nodes() if n.get("text")], flush=True)
     sys.exit("NÃO ACHEI: " + txt)
 
 def tap(txt, cls=""):
