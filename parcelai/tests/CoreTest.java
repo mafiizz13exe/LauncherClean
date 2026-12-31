@@ -1,0 +1,30 @@
+import com.mafiizz.parcelai.Core;
+import java.time.LocalDate;
+
+public class CoreTest {
+    static void eq(Object a, Object b) { if (!java.util.Objects.equals(a, b)) throw new AssertionError(a + " != " + b); }
+    static String f(String id, String v) { return id + String.format("%02d", v.length()) + v; }
+
+    public static void main(String[] x) {
+        eq(Core.parseMoney("1.234,56"), 123456L);
+        eq(Core.parseMoney("R$ 930"), 93000L);
+        eq(Core.parseMoney("12.5"), 1250L);
+        eq(Core.parseMoney("1.000"), 100000L);
+        eq(Core.parseMoney(""), null);
+        eq(Core.plain(-105), "-1,05");
+        eq(Core.crc16("123456789"), 0x29B1);
+        String body = f("00", "01") + f("26", f("00", "br.gov.bcb.pix") + f("01", "teste@exemplo.com"))
+                + f("54", "25.90") + f("59", "LOJA TESTE") + "6304";
+        Core.Pix p = Core.parseBrCode(body + String.format("%04X", Core.crc16(body)));
+        eq(p.key, "teste@exemplo.com"); eq(p.name, "LOJA TESTE"); eq(p.value, 2590L);
+        try { Core.parseBrCode(body + "0000"); throw new AssertionError("aceitou CRC errado"); }
+        catch (IllegalArgumentException ok) { }
+        eq(Core.dueFor(LocalDate.of(2026, 12, 31), 0, 10), LocalDate.of(2027, 1, 10));
+        eq(Core.dueFor(LocalDate.of(2026, 12, 5), 3, 10), LocalDate.of(2027, 1, 10));
+        eq(Core.dueFor(LocalDate.of(2026, 12, 2), 3, 10), LocalDate.of(2026, 12, 10));
+        eq(Core.dueFor(LocalDate.of(2027, 2, 1), 0, 31), LocalDate.of(2027, 2, 28));
+        eq(Core.installment(10000, 0, 3), 3334L);
+        eq(Core.installment(100000, 2, 12), 9456L);
+        System.out.println("Core OK");
+    }
+}
