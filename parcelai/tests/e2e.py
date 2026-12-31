@@ -9,25 +9,26 @@ def nodes():
     xml = adb("shell", "cat", "/sdcard/u.xml")
     return list(ET.fromstring(xml).iter("node")) if xml.startswith("<?xml") else []
 
-def find(txt, scrolls=8):
+def find(txt, scrolls=8, cls=""):
     for _ in range(scrolls):
         for n in nodes():
-            if txt.lower() in n.get("text", "").lower():
+            if txt.lower() in n.get("text", "").lower() and cls in n.get("class", ""):
                 return n
         adb("shell", "input", "swipe", "500", "1500", "500", "800", "300")
         time.sleep(1)
     shot("falha")
     sys.exit("NÃO ACHEI: " + txt)
 
-def tap(txt):
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", find(txt).get("bounds")))
+def tap(txt, cls=""):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", find(txt, cls=cls).get("bounds")))
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
     time.sleep(1.5)
 
 def type_in(hint, value):
-    tap(hint)
+    tap(hint, "EditText")
     adb("shell", "input", "text", value)
     time.sleep(0.5)
+    find(value, 1, "EditText")
     if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
         adb("shell", "input", "keyevent", "4")
         time.sleep(1)
@@ -54,7 +55,7 @@ tap("Bancos"); tap("+ Cartão")
 type_in("Apelido", "CartaoTeste")
 type_in("Limite total", "2000")
 type_in("Dia de vencimento", "10")
-tap("Salvar"); find("+ Banco"); step("adicionar cartão")
+tap("Salvar"); find("CartaoTeste"); step("adicionar cartão")
 
 tap("Início"); tap("Novo Pix")
 type_in("Chave Pix", "teste@exemplo.com")
