@@ -104,5 +104,5 @@ if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
 tap("Salvar credenciais")
 type_in("Apelido", "Falso")
 type_in("itemId", "00000000-0000-0000-0000-000000000000")
-tap("Adicionar conexão"); tap("Sincronizar agora"); time.sleep(12)
+tap("Adicionar conexão"); tap("Sincronizar agora", "Button"); time.sleep(12)
 find("recusados", 14); shot("5-erro-pluggy"); step("erro da Pluggy real aparece no banco e o app segue funcionando")
