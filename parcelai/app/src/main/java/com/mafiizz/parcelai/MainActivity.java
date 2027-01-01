@@ -1598,6 +1598,8 @@ public class MainActivity extends Activity {
         banner(R.drawable.ic_info, "O Parcelaí PREPARA o pagamento; quem executa é o banco. Confira recebedor e valor e confirme no app do banco.", Ui.WARN, null);
     }
 
+    private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), REQ_SCAN); }
+
     private void startScan() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_SCAN);
