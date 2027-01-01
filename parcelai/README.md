@@ -20,6 +20,9 @@ No celular (Android 8 ou mais novo), abra Releases → **Parcelaí Pessoal** →
 Ajustes → Open Finance (Pluggy). Passo a passo dentro da tela. Sincroniza ao abrir (no máximo a cada 6 h) ou pelo botão. Credenciais ficam em `pluggy.bin`, criptografado, fora do backup.
 Para testar contra o Sandbox no Actions, crie os secrets `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` e `PLUGGY_SANDBOX_ITEM_ID`.
 
+## Visual (2.0)
+Sistema visual em `Ui.java` e ícones próprios em `res/drawable/ic_*.xml`. Puxe para atualizar em Início e Bancos. Olho no cabeçalho oculta saldos. Ajustes controla vibração e animações.
+
 ## Segurança
 Dados em um arquivo criptografado com AES-GCM (chave no Android Keystore). O backup JSON **não** é criptografado.
 

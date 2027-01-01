@@ -49,15 +49,24 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         f.setBackgroundColor(Color.BLACK);
         sv = new SurfaceView(this);
         f.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        TextView t = new TextView(this);
-        t.setText("Aponte para o QR Code do Pix");
-        t.setTextColor(Color.WHITE);
-        t.setTextSize(16);
-        t.setBackgroundColor(0xAA000000);
-        t.setPadding(32, 24, 32, 24);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin = 96;
+        f.addView(new Frame(this), new FrameLayout.LayoutParams(-1, -1));
+        Ui ui = new Ui(this);
+        TextView t = ui.text("Aponte para o QR Code do Pix", 16, Color.WHITE, true);
+        t.setBackground(ui.shape(0xCC121A1B, 24, 0));
+        t.setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = ui.dp(72);
         f.addView(t, lp);
+        if (getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_FLASH)) {
+            android.widget.ImageView flash = ui.icon(R.drawable.ic_flash, Color.WHITE, 64);
+            flash.setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(18));
+            flash.setBackground(ui.shape(0xCC121A1B, 32, 0));
+            flash.setContentDescription("Lanterna");
+            flash.setOnClickListener(v -> torch(flash, ui));
+            FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(ui.dp(64), ui.dp(64), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            fp.bottomMargin = ui.dp(72);
+            f.addView(flash, fp);
+        }
         setContentView(f);
         sv.getHolder().addCallback(this);
     }
@@ -91,6 +100,65 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         } catch (Exception e) {
             Toast.makeText(this, "Não foi possível abrir a câmera", Toast.LENGTH_LONG).show();
             finish();
+        }
+    }
+
+    private boolean torchOn;
+
+    @SuppressWarnings("deprecation")
+    private void torch(android.widget.ImageView button, Ui ui) {
+        if (cam == null) return;
+        try {
+            Camera.Parameters p = cam.getParameters();
+            java.util.List<String> modes = p.getSupportedFlashModes();
+            if (modes == null || !modes.contains(Camera.Parameters.FLASH_MODE_TORCH)) {
+                Toast.makeText(this, "Lanterna não disponível", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            torchOn = !torchOn;
+            p.setFlashMode(torchOn ? Camera.Parameters.FLASH_MODE_TORCH : Camera.Parameters.FLASH_MODE_OFF);
+            cam.setParameters(p);
+            button.setBackground(ui.shape(torchOn ? Ui.PRIMARY : 0xCC121A1B, 32, 0));
+        } catch (Exception e) {
+            Toast.makeText(this, "Lanterna não disponível", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Moldura com cantos que pulsam. */
+    private static final class Frame extends android.view.View {
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private float pulse;
+        private final android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0f, 1f);
+
+        Frame(android.content.Context c) {
+            super(c);
+            a.setDuration(900);
+            a.setRepeatCount(-1);
+            a.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            a.addUpdateListener(x -> { pulse = (float) x.getAnimatedValue(); invalidate(); });
+        }
+
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); a.start(); }
+        @Override protected void onDetachedFromWindow() { a.cancel(); super.onDetachedFromWindow(); }
+
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            float d = getResources().getDisplayMetrics().density;
+            float w = getWidth(), h = getHeight(), side = Math.min(w, h) * 0.68f;
+            float l = (w - side) / 2, t = (h - side) / 2, r = l + side, b = t + side;
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            p.setColor(0x99000000);
+            c.drawRect(0, 0, w, t, p);
+            c.drawRect(0, b, w, h, p);
+            c.drawRect(0, t, l, b, p);
+            c.drawRect(r, t, w, b, p);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeWidth(5 * d);
+            p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            p.setColor(Ui.PRIMARY);
+            float len = (28 + 10 * pulse) * d;
+            float[] lines = {l, t, l + len, t, l, t, l, t + len, r, t, r - len, t, r, t, r, t + len,
+                    l, b, l + len, b, l, b, l, b - len, r, b, r - len, b, r, b, r, b - len};
+            c.drawLines(lines, p);
         }
     }
 
@@ -128,6 +196,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             @Override public void run() {
                 setResult(RESULT_OK, new Intent().putExtra("qr", text));
                 finish();
+                overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
             }
         });
     }
