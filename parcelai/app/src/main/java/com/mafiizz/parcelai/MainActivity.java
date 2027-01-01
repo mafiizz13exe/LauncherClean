@@ -1510,37 +1510,117 @@ public class MainActivity extends Activity {
     private static final List<String> KEY_TYPES = Arrays.asList("Automático", "CPF", "CNPJ", "E-mail", "Telefone", "Aleatória");
 
     private void notice() {
-        LinearLayout l = box("#FBBF24");
-        l.addView(text("O Parcelaí PREPARA o pagamento; quem executa é o banco. Confira recebedor e valor e confirme no app do banco.", 18, WARN));
+        banner(R.drawable.ic_info, "O Parcelaí PREPARA o pagamento; quem executa é o banco. Confira recebedor e valor e confirme no app do banco.", Ui.WARN, null);
     }
 
-    private void pix() {
-        title("Novo Pix");
-        notice();
+    private void startScan() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_SCAN);
+        else scan();
+    }
+
+    private void favorites() {
         JSONArray favs = data.optJSONArray("favs");
-        for (int i = 0; i < favs.length(); i++) {
+        if (favs.length() == 0) return;
+        label("Recebedores frequentes (segure para remover)");
+        LinearLayout row = null;
+        for (int i = 0; i < 4 * ((favs.length() + 3) / 4); i++) {
+            if (i % 4 == 0) { row = ui.row(); row.setGravity(Gravity.TOP); page.addView(row); }
+            if (i >= favs.length()) { row.addView(new View(this), Ui.weight()); continue; }
             final int index = i;
             JSONObject f = favs.optJSONObject(i);
-            Button b = button("★ " + f.optString("nome"), 0xFF2A303B, () -> {
+            String name = f.optString("nome", "?");
+            LinearLayout l = column();
+            l.setGravity(Gravity.CENTER_HORIZONTAL);
+            l.setPadding(dp(4), dp(4), dp(4), dp(4));
+            TextView circle = ui.text(name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase(Locale.ROOT), 20, Ui.PRIMARY, true);
+            circle.setGravity(Gravity.CENTER);
+            circle.setBackground(ui.shape(Ui.alpha(Ui.PRIMARY, 0x22), 28, Ui.alpha(Ui.PRIMARY, 0x55)));
+            l.addView(circle, new LinearLayout.LayoutParams(dp(54), dp(54)));
+            TextView t = ui.text(name, 12, Ui.TEXT, false);
+            t.setGravity(Gravity.CENTER);
+            t.setMaxLines(2);
+            l.addView(t);
+            clickable(l, () -> {
                 draftDest = f.optString("dest");
                 draftName = f.optString("recebedor");
                 draftCity = f.optString("cidade");
                 draftType = Math.max(0, KEY_TYPES.indexOf(f.optString("tipo")));
                 render();
             });
-            b.setOnLongClickListener(v -> {
-                confirm("Remover o recebedor " + f.optString("nome") + "?", () -> { favs.remove(index); save(); render(); });
+            l.setOnLongClickListener(v -> {
+                confirm("Remover o recebedor " + name + "?", () -> { favs.remove(index); save(); render(); });
                 return true;
             });
-            page.addView(b);
+            row.addView(l, Ui.weight());
         }
-        EditText dest = field("Chave Pix ou código copia e cola", draftDest, false);
+    }
+
+    private void pix() {
+        title("Novo Pix");
+        LinearLayout amount = box(null);
+        amount.setGravity(Gravity.CENTER_HORIZONTAL);
+        amount.addView(ui.text("Quanto você vai pagar? (R$)", Ui.CAPTION, Ui.MUTED, true));
+        EditText value = input("0,00");
+        value.setContentDescription("Valor do Pix");
+        value.setTextSize(40);
+        value.setGravity(Gravity.CENTER);
+        value.setBackground(null);
+        value.setOnFocusChangeListener(null);
+        mask(value);
+        value.setText(draftValue);
+        amount.addView(value, new LinearLayout.LayoutParams(-1, -2));
+        TextView valueError = ui.text("", Ui.CAPTION, Ui.DANGER, false);
+        valueError.setVisibility(View.GONE);
+        errors.put(value, valueError);
+        amount.addView(valueError);
+
+        label("Chave Pix ou código copia e cola");
+        EditText dest = input("Chave Pix ou código copia e cola");
+        dest.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_key, 0, 0, 0);
+        dest.setCompoundDrawablePadding(dp(10));
+        dest.setText(draftDest);
+        page.addView(dest);
+        errorSlot(dest);
+        TextView status = ui.text("", Ui.CAPTION, Ui.MUTED, false);
+        page.addView(status);
+        LinearLayout tools = ui.row();
+        chip(tools, R.drawable.ic_qr, "Ler QR Code", "Escanear QR Code", () -> { draftValue = s(value); startScan(); });
+        chip(tools, R.drawable.ic_copy, "Colar", "Colar código", () -> {
+            ClipData c = getSystemService(ClipboardManager.class).getPrimaryClip();
+            if (c != null && c.getItemCount() > 0) dest.setText(String.valueOf(c.getItemAt(0).coerceToText(this)).trim());
+        });
+        page.addView(tools);
+        favorites();
         Picker type = select("Tipo de chave", KEY_TYPES, draftType);
-        EditText value = field("Valor (vazio se o código já tiver)", draftValue, true);
         EditText name = field("Nome do recebedor (opcional)", draftName, false);
         EditText city = field("Cidade do recebedor (opcional)", draftCity, false);
         EditText desc = field("Descrição curta (opcional)", draftDesc, false);
         line("Tipo, nome, cidade e descrição valem só para chave digitada. Código pronto é usado sem alteração.", MUTED);
+
+        Runnable check = () -> {
+            String d = s(dest);
+            String msg = "";
+            int color = Ui.MUTED;
+            if (d.startsWith("000201")) {
+                try { Core.parseBrCode(d); msg = "Código Pix válido"; color = Ui.OK; }
+                catch (IllegalArgumentException e) { msg = e.getMessage(); color = Ui.DANGER; }
+            } else if (!d.isEmpty()) {
+                Core.Key k = Core.key(d, KEY_TYPES.get(Math.max(0, type.getSelectedItemPosition())));
+                msg = k.warning == null ? k.type + " válido" + ": " + k.value : k.warning;
+                color = k.warning == null ? Ui.OK : Ui.WARN;
+            }
+            status.setText(msg);
+            status.setTextColor(color);
+        };
+        type.onChange = n -> check.run();
+        dest.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence x, int a, int b, int c) { }
+            public void onTextChanged(CharSequence x, int a, int b, int c) { }
+            public void afterTextChanged(android.text.Editable x) { check.run(); }
+        });
+        check.run();
+
         Runnable keep = () -> {
             draftDest = s(dest); draftValue = s(value); draftName = s(name); draftCity = s(city); draftDesc = s(desc);
             draftType = type.getSelectedItemPosition();
@@ -1548,23 +1628,23 @@ public class MainActivity extends Activity {
         add("Continuar", () -> {
             keep.run();
             String d = draftDest;
-            if (d.isEmpty()) throw new IllegalArgumentException("Informe o destino");
+            if (d.isEmpty()) throw new FieldError(dest, "Informe a chave ou o código");
             if (d.startsWith("000201")) {
                 Core.Pix p = Core.parseBrCode(d);
                 Long v = p.value != null ? p.value : cents(value);
-                if (v == null || v <= 0) throw new IllegalArgumentException("O código não traz valor: informe o valor");
+                if (v == null || v <= 0) throw new FieldError(value, "O código não traz valor: informe o valor");
                 String who = !p.name.isEmpty() ? p.name + (p.key.isEmpty() ? "" : " (" + p.key + ")")
                         : !p.key.isEmpty() ? p.key : "Cobrança por QR Code";
                 draftCode = d; // exatamente como recebido
                 draftDesc = "";
-                String note = p.value == null ? "Este código não traz o valor: digite " + brl(v) + " no app do banco."
+                String note = p.value == null ? "Este código não traz o valor: digite " + Core.money(v, "BRL") + " no app do banco."
                         : !draftValue.isEmpty() && !p.value.equals(cents(value)) ? "Vale o valor do código, não o que você digitou." : null;
                 if (note != null) toast(note);
                 go(() -> origins(d, who, v));
                 return;
             }
             Long v = cents(value);
-            if (v == null || v <= 0) throw new IllegalArgumentException("Informe o valor");
+            if (v == null || v <= 0) throw new FieldError(value, "Informe o valor");
             Core.Key k = Core.key(d, KEY_TYPES.get(draftType));
             String code = Core.brCode(k.value, v, draftName, draftCity, draftDesc);
             String who = draftName.isEmpty() ? k.value : draftName + " (" + k.value + ")";
@@ -1572,84 +1652,126 @@ public class MainActivity extends Activity {
             if (k.warning == null) next.run();
             else confirm(k.warning + " Continuar mesmo assim com " + k.value + "?", next);
         });
-        add("Colar", () -> {
-            ClipData c = getSystemService(ClipboardManager.class).getPrimaryClip();
-            if (c != null && c.getItemCount() > 0) dest.setText(String.valueOf(c.getItemAt(0).coerceToText(this)).trim());
-        });
-        add("Escanear QR Code", () -> {
+        page.addView(button("Salvar recebedor", CARD, R.drawable.ic_plus, () -> {
             keep.run();
-            if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
-                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_SCAN);
-            else scan();
-        });
-        page.addView(button("Salvar recebedor", 0xFF2A303B, () -> {
-            keep.run();
-            if (draftDest.isEmpty()) throw new IllegalArgumentException("Informe a chave antes");
-            favorite(draftName.isEmpty() ? "" : draftName, draftDest);
+            if (draftDest.isEmpty()) throw new FieldError(dest, "Informe a chave antes");
+            favorite(draftName, draftDest);
         }));
-        line("Segure um recebedor salvo para remover.", MUTED);
     }
-
-    private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), REQ_SCAN); }
 
     private void origins(String dest, String who, long v) {
         title("De onde sai?");
-        line("Para: " + who, Color.WHITE);
-        line("Valor: " + brl(v), Color.WHITE);
+        line(Core.money(v, "BRL") + " para " + who, MUTED);
         List<JSONObject> accounts = new ArrayList<>();
         for (JSONObject b : list("banks")) if (b.optString("moeda", "BRL").equals("BRL")) accounts.add(b);
         accounts.sort((a, b) -> Long.compare(b.has("saldo") ? b.optLong("saldo") : Long.MIN_VALUE, a.has("saldo") ? a.optLong("saldo") : Long.MIN_VALUE));
+        boolean enough = !accounts.isEmpty() && accounts.get(0).has("saldo") && accounts.get(0).optLong("saldo") >= v;
+        int[] chosen = {enough ? 0 : -1};
+        List<LinearLayout> rows = new ArrayList<>();
+        List<ImageView> marks = new ArrayList<>();
         section("Saldo em conta");
-        boolean recommended = false;
-        for (JSONObject b : accounts) {
-            boolean ok = b.has("saldo") && b.optLong("saldo") >= v;
-            String label = b.optString("nome") + " — " + balance(b);
-            if (ok && !recommended) { label = "✓ Recomendado: " + label; recommended = true; }
-            page.addView(button(label, ok ? ACCENT : CARD, () -> summary(dest, who, v, b, null, 1, v)));
+        TextView warn = ui.text("", Ui.CAPTION, Ui.WARN, false);
+        Runnable paint = () -> {
+            for (int i = 0; i < rows.size(); i++) {
+                boolean on = i == chosen[0];
+                rows.get(i).setBackground(ui.ripple(ui.shape(on ? Ui.alpha(Ui.PRIMARY, 0x18) : Ui.SURFACE, Ui.RADIUS, on ? Ui.PRIMARY : Ui.LINE), Ui.RADIUS));
+                marks.get(i).setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+                if (on && anim()) {
+                    marks.get(i).setScaleX(0.4f);
+                    marks.get(i).setScaleY(0.4f);
+                    marks.get(i).animate().scaleX(1).scaleY(1).setDuration(180).start();
+                }
+            }
+            JSONObject b = chosen[0] < 0 ? null : accounts.get(chosen[0]);
+            warn.setText(b == null ? "Escolha um banco." : !b.has("saldo") ? "Saldo não informado: confira no banco."
+                    : b.optLong("saldo") < v ? "O saldo deste banco é menor que o valor." : "");
+        };
+        for (int i = 0; i < accounts.size(); i++) {
+            final int n = i;
+            JSONObject b = accounts.get(i);
+            LinearLayout row = ui.item(ui.monogram(b.optString("nome"), b.optString("cor"), 44), b.optString("nome"),
+                    balance(b) + (i == 0 && enough ? " · recomendado" : ""), null, false);
+            ImageView mark = ui.icon(R.drawable.ic_check, Ui.PRIMARY, 24);
+            row.addView(mark);
+            row.setPadding(dp(14), dp(10), dp(14), dp(10));
+            Ui.pressable(row);
+            row.setOnClickListener(x -> { haptic(); chosen[0] = n; paint.run(); });
+            rows.add(row);
+            marks.add(mark);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(8);
+            page.addView(row, lp);
         }
-        if (!recommended) line("Nenhuma conta com saldo informado suficiente.", WARN);
+        paint.run();
+        page.addView(warn);
+        add("Continuar", () -> {
+            if (chosen[0] < 0) throw new IllegalArgumentException("Escolha um banco");
+            summary(dest, who, v, accounts.get(chosen[0]), null, 1, v);
+        });
         section("Cartão de crédito (tem juros)");
+        LinearLayout cards = box(null);
+        int count = 0;
         for (JSONObject c : list("cards")) {
             if (!credit(c)) continue;
-            page.addView(button(c.optString("nome") + " — livre " + brl(avail(c)), CARD, () -> go(() -> installments(dest, who, v, c))));
+            LinearLayout row = ui.item(ui.tile(R.drawable.ic_card, Ui.PRIMARY), c.optString("nome"), "Livre " + brl(avail(c)), null, true);
+            clickable(row, () -> go(() -> installments(dest, who, v, c)));
+            cards.addView(row);
+            count++;
         }
+        if (count == 0) cards.addView(ui.text("Nenhum cartão de crédito.", Ui.BODY, Ui.MUTED, false));
     }
 
     private void installments(String dest, String who, long v, JSONObject c) {
         title("Simulação: " + c.optString("nome"));
         EditText rate = field("Juros (% ao mês)", String.valueOf(c.optDouble("taxa", 0)).replace('.', ','), true);
-        add("Atualizar taxa", () -> {
+        page.addView(button("Atualizar taxa", CARD, R.drawable.ic_sync, () -> {
             double t;
             try { t = Double.parseDouble(s(rate).replace(',', '.')); }
-            catch (NumberFormatException e) { throw new IllegalArgumentException("Juros inválido"); }
-            if (!(t >= 0 && t <= 100)) throw new IllegalArgumentException("Juros inválido");
+            catch (NumberFormatException e) { throw new FieldError(rate, "Juros inválido"); }
+            if (!(t >= 0 && t <= 100)) throw new FieldError(rate, "Juros inválido");
             put(c, "taxa", t);
             save();
             render();
-        });
+        }));
         double t = c.optDouble("taxa", 0);
-        if (t == 0) line("Taxa 0: confira no app do banco a taxa real. Pix no cartão costuma ter juros e IOF.", WARN);
+        if (t == 0) banner(R.drawable.ic_alert, "Taxa 0: confira no app do banco a taxa real. Pix no cartão costuma ter juros e IOF.", Ui.WARN, null);
+        LinearLayout list = box(null);
         for (int n = 1; n <= 12; n++) {
             final int parts = n;
             long each = Core.installment(v, t, n), total = t == 0 ? v : each * n;
             boolean fits = total <= avail(c);
-            page.addView(button(n + "x de " + brl(each) + " = " + brl(total) + (fits ? "" : " (sem limite)"), fits ? ACCENT : CARD, () -> {
+            LinearLayout row = ui.item(null, n + "x de " + Core.money(each, "BRL"), fits ? "Total " + Core.money(total, "BRL") : "Sem limite", null, fits);
+            if (n > 1) divider(list);
+            row.setAlpha(fits ? 1f : 0.45f);
+            clickable(row, () -> {
                 if (!fits) throw new IllegalArgumentException("Limite insuficiente");
                 summary(dest, who, v, find("banks", c.optString("bank")), c, parts, total);
-            }));
+            });
+            list.addView(row);
         }
+    }
+
+    private void detail(LinearLayout parent, String name, CharSequence value) {
+        TextView n = ui.text(name, Ui.CAPTION, Ui.MUTED, false);
+        n.setPadding(0, dp(12), 0, 0);
+        parent.addView(n);
+        parent.addView(ui.text(value, Ui.BODY + 1, Ui.TEXT, true));
     }
 
     private void summary(String dest, String who, long v, JSONObject bank, JSONObject card, int parts, long total) {
         String bankName = bank.optString("nome");
-        String origin = card == null ? bankName + " (saldo)" : card.optString("nome") + " em " + parts + "x (total " + brl(total) + ")";
+        String origin = card == null ? bankName + " (saldo)" : card.optString("nome") + " em " + parts + "x (total " + Core.money(total, "BRL") + ")";
         go(() -> {
-            title("Resumo");
-            line("Destino: " + who, Color.WHITE);
-            line("Valor: " + brl(v), Color.WHITE);
-            line("Origem: " + origin, Color.WHITE);
+            title("Confira antes de pagar");
+            LinearLayout l = box(null);
+            l.addView(ui.text("Valor", Ui.CAPTION, Ui.MUTED, false));
+            l.addView(ui.text(Ui.money(Core.money(v, "BRL")), Ui.VALUE, Ui.TEXT, true));
+            detail(l, "Recebedor", who);
+            detail(l, "Chave ou código", dest.startsWith("000201") ? "Pix copia e cola recebido" : dest);
+            detail(l, "Banco de origem", origin);
+            if (card == null && bank.has("saldo")) detail(l, "Saldo depois do pagamento", brl(bank.optLong("saldo") - v));
+            if (!draftDesc.isEmpty()) detail(l, "Descrição", draftDesc);
             notice();
-            if (!draftDesc.isEmpty()) line("Descrição: " + draftDesc, Color.WHITE);
             add("Pagar com " + bankName, () -> {
                 JSONObject h = new JSONObject();
                 put(h, "id", Store.id()); put(h, "tipo", "pix"); put(h, "quando", System.currentTimeMillis());
@@ -1658,40 +1780,72 @@ public class MainActivity extends Activity {
                 put(h, "bank", bank.optString("id")); put(h, "card", card == null ? null : card.optString("id")); put(h, "origem", origin);
                 data.optJSONArray("history").put(h);
                 save();
-                copy(draftCode);
-                toast("Código Pix copiado. Cole em Pix copia e cola no app do banco");
-                pendingId = h.optString("id");
-                wentToBank = false;
+                String code = draftCode;
+                copy(code);
+                haptic();
                 tabTo(0);
-                go(this::history);
-                open(appOf(bank), bankName);
+                go(() -> success(h.optString("id"), code, v, bank));
             });
-            line("Código que será copiado:", MUTED);
-            TextView code = text(draftCode, 13, MUTED);
+            label("Código que será copiado");
+            TextView code = text(draftCode, 12, MUTED);
             code.setTextIsSelectable(true);
             page.addView(code);
-            add("Copiar valor", () -> copy(Core.plain(v)));
-            add("Salvar destino nos favoritos", () -> favorite(who, dest));
+            page.addView(button("Copiar valor", CARD, R.drawable.ic_copy, () -> copy(Core.plain(v))));
+            page.addView(button("Salvar recebedor", CARD, R.drawable.ic_plus, () -> favorite(who, dest)));
         });
     }
 
+    private void success(String historyId, String code, long v, JSONObject bank) {
+        String bankName = bank.optString("nome");
+        LinearLayout l = column();
+        l.setGravity(Gravity.CENTER_HORIZONTAL);
+        l.setPadding(0, dp(40), 0, dp(12));
+        ImageView ok = ui.icon(R.drawable.ic_check, Ui.ON_PRIMARY, 96);
+        ok.setPadding(dp(22), dp(22), dp(22), dp(22));
+        ok.setBackground(ui.shape(Ui.PRIMARY, 48, 0));
+        ok.setContentDescription("Pronto");
+        l.addView(ok);
+        if (anim()) {
+            ok.setScaleX(0.2f);
+            ok.setScaleY(0.2f);
+            ok.animate().scaleX(1).scaleY(1).setDuration(350).setInterpolator(new android.view.animation.OvershootInterpolator()).start();
+        }
+        TextView t = ui.text("Código copiado", Ui.TITLE, Ui.TEXT, true);
+        t.setPadding(0, dp(18), 0, dp(6));
+        l.addView(t);
+        TextView msg = ui.text("Agora é só colar em Pix copia e cola no app do banco, conferir recebedor e valor de " + Core.money(v, "BRL")
+                + " e confirmar lá.", Ui.BODY, Ui.MUTED, false);
+        msg.setGravity(Gravity.CENTER);
+        l.addView(msg);
+        page.addView(l);
+        add("Abrir " + bankName, () -> {
+            copy(code);
+            pendingId = historyId;
+            wentToBank = false;
+            open(appOf(bank), bankName);
+        });
+        page.addView(button("Ver no histórico", CARD, R.drawable.ic_history, () -> tabTo(2)));
+    }
+
     private void favorite(String name, String dest) {
-        for (JSONObject f : list("favs")) if (f.optString("dest").equals(dest)) { toast("Já está nos favoritos"); return; }
-        EditText e = new EditText(this);
+        for (JSONObject f : list("favs")) if (f.optString("dest").equals(dest)) { toast("Já está salvo"); return; }
+        EditText e = input("Apelido");
         e.setText(name);
-        new AlertDialog.Builder(this).setTitle("Nome do favorito").setView(e).setPositiveButton("Salvar", (d, w) -> {
-            JSONObject f = new JSONObject();
+        ask("Salvar recebedor", e, new String[]{"Salvar", "Cancelar"}, new Runnable[]{() -> {
             if (s(e).isEmpty()) { toast("Informe um apelido"); return; }
+            JSONObject f = new JSONObject();
             put(f, "nome", s(e)); put(f, "dest", dest);
             put(f, "recebedor", draftName); put(f, "cidade", draftCity); put(f, "tipo", KEY_TYPES.get(draftType));
             data.optJSONArray("favs").put(f);
             save();
-        }).setNegativeButton("Cancelar", null).show();
+            render();
+        }, null}, false);
     }
 
     private void copy(String s) {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Pix", s));
         toast("Copiado");
+        haptic();
     }
 
     private String appOf(JSONObject bank) {
@@ -1704,16 +1858,15 @@ public class MainActivity extends Activity {
         pendingId = null;
         wentToBank = false;
         if (h == null || h.optBoolean("enviado")) return;
-        new AlertDialog.Builder(this).setMessage("Você pagou o Pix de " + brl(h.optLong("valor")) + " no banco?")
-                .setPositiveButton("Sim, pagou", (d, w) -> markPaid(h))
-                .setNegativeButton("Ainda não", null).show();
+        ask("Você pagou o Pix de " + Core.money(h.optLong("valor"), "BRL") + " no banco?", null,
+                new String[]{"Sim, pagou", "Ainda não"}, new Runnable[]{() -> markPaid(h), null}, false);
     }
 
     private void markPaid(JSONObject h) {
-        new AlertDialog.Builder(this).setMessage("Descontar " + brl(h.optLong("total")) + " do saldo/limite no app também?")
-                .setPositiveButton("Sim, descontar", (d, w) -> { put(h, "enviado", true); apply(h, 1); save(); render(); })
-                .setNeutralButton("Só marcar", (d, w) -> { put(h, "enviado", true); save(); render(); })
-                .setNegativeButton("Cancelar", null).show();
+        ask("Descontar " + Core.money(h.optLong("total"), "BRL") + " do saldo/limite no app também?", null,
+                new String[]{"Sim, descontar", "Só marcar", "Cancelar"},
+                new Runnable[]{() -> { put(h, "enviado", true); apply(h, 1); save(); render(); },
+                        () -> { put(h, "enviado", true); save(); render(); }, null}, false);
     }
 
     private void open(String pkg, String name) {
