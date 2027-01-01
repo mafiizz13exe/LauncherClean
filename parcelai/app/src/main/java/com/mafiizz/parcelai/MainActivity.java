@@ -20,6 +20,7 @@ import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.*;
 
 import org.json.JSONArray;
@@ -38,7 +39,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private static final int BG = 0xFF0F1115, CARD = 0xFF1A1E26, ACCENT = 0xFF0F766E, MUTED = 0xFF9AA4B2, WARN = 0xFFFBBF24, BAD = 0xFFF87171;
+    private static final int BG = Ui.BG, CARD = Ui.SURFACE2, ACCENT = Ui.PRIMARY, MUTED = Ui.MUTED, WARN = Ui.WARN, BAD = Ui.DANGER;
     private static final int REQ_SCAN = 1, REQ_EXPORT = 2, REQ_IMPORT = 3, REQ_UNLOCK = 4;
     private static final String[][] APPS = {
             {"mercado", "com.mercadopago.wallet"}, {"neon", "br.com.neon"}, {"revolut", "com.revolut.revolut"}, {"c6", "com.c6bank.app"},
@@ -65,6 +66,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        ui = new Ui(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         try {
@@ -166,105 +168,320 @@ public class MainActivity extends Activity {
 
     // ---------- componentes ----------
 
-    private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-    private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
+    private Ui ui;
+    private final Map<View, TextView> errors = new HashMap<>();
+
+    private int dp(int v) { return ui.dp(v); }
+    private LinearLayout column() { return ui.column(); }
+    private boolean anim() { return data.optJSONObject("cfg").optBoolean("anim", true); }
+    private boolean hidden() { return data.optJSONObject("cfg").optBoolean("hide"); }
+
+    private void haptic() {
+        if (data.optJSONObject("cfg").optBoolean("haptic", true))
+            getWindow().getDecorView().performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
+    }
 
     private TextView text(String s, int sp, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(sp);
-        t.setTextColor(color);
+        TextView t = ui.text(s, sp, color, false);
         t.setPadding(0, dp(3), 0, dp(3));
         return t;
     }
 
-    private Button button(String s, int color, Runnable r) {
+    private Button button(String s, int color, Runnable r) { return button(s, color, 0, r); }
+
+    /** ACCENT = principal; 0xFF7F1D1D = perigo; qualquer outra = secundário. */
+    private Button button(String s, int color, int icon, Runnable r) {
+        boolean primary = color == ACCENT, danger = color == 0xFF7F1D1D;
+        int fg = primary ? Ui.ON_PRIMARY : danger ? Ui.DANGER : Ui.TEXT;
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextSize(17);
-        b.setTextColor(Color.WHITE);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(dp(12));
-        b.setBackground(g);
-        b.setMinHeight(dp(54));
+        b.setTextSize(15);
+        b.setTypeface(android.graphics.Typeface.create("sans-serif-medium", 0));
+        b.setTextColor(fg);
+        b.setBackground(ui.ripple(ui.shape(primary ? Ui.PRIMARY : danger ? Ui.alpha(Ui.DANGER, 0x1A) : Ui.SURFACE2,
+                Ui.RADIUS_SMALL, primary ? 0 : danger ? Ui.alpha(Ui.DANGER, 0x55) : Ui.LINE), Ui.RADIUS_SMALL));
+        b.setStateListAnimator(null);
+        b.setMinHeight(dp(50));
+        b.setMinimumHeight(dp(50));
+        b.setPadding(dp(16), dp(8), dp(16), dp(8));
+        if (icon != 0) {
+            android.graphics.drawable.Drawable d = getDrawable(icon).mutate();
+            d.setTint(fg);
+            d.setBounds(0, 0, dp(20), dp(20));
+            b.setCompoundDrawables(d, null, null, null);
+            b.setCompoundDrawablePadding(dp(8));
+        }
+        Ui.pressable(b);
         b.setOnClickListener(v -> guard(r));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(8);
+        lp.topMargin = dp(10);
         b.setLayoutParams(lp);
         return b;
     }
 
+    private static final class FieldError extends IllegalArgumentException {
+        final transient View view;
+        FieldError(View v, String m) { super(m); view = v; }
+    }
+
     private void guard(Runnable r) {
+        for (TextView t : errors.values()) t.setVisibility(View.GONE);
         try { r.run(); }
+        catch (FieldError e) {
+            TextView t = errors.get(e.view);
+            if (t == null) { toast(e.getMessage()); return; }
+            t.setText(e.getMessage());
+            t.setVisibility(View.VISIBLE);
+            e.view.requestFocus();
+            e.view.requestRectangleOnScreen(new android.graphics.Rect(0, 0, e.view.getWidth(), e.view.getHeight() * 2));
+        }
         catch (IllegalArgumentException | java.time.format.DateTimeParseException e) { toast(e.getMessage()); }
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
-    private void title(String s) { page.addView(text(s, 26, Color.WHITE)); }
-    private void section(String s) { TextView t = text(s, 19, Color.WHITE); t.setPadding(0, dp(20), 0, dp(4)); page.addView(t); }
-    private void line(String s, int color) { page.addView(text(s, 17, color)); }
+
+    private void title(String s) {
+        LinearLayout r = ui.row();
+        if (stack.size() > 1) {
+            ImageView back = ui.icon(R.drawable.ic_arrow, Ui.TEXT, 40);
+            back.setRotation(180);
+            back.setPadding(dp(10), dp(10), dp(10), dp(10));
+            back.setContentDescription("Voltar");
+            back.setOnClickListener(v -> back());
+            r.addView(back);
+        }
+        r.addView(ui.text(s, Ui.TITLE, Ui.TEXT, true), Ui.weight());
+        r.setPadding(0, 0, 0, dp(6));
+        page.addView(r);
+    }
+
+    private void section(String s) {
+        TextView t = ui.text(s, Ui.SECTION, Ui.TEXT, true);
+        t.setPadding(0, dp(22), 0, dp(4));
+        page.addView(t);
+    }
+
+    private void line(String s, int color) { page.addView(text(s, Ui.BODY, color)); }
     private void add(String s, Runnable r) { page.addView(button(s, ACCENT, r)); }
 
-    private LinearLayout box(String cor) {
+    private LinearLayout card(ViewGroup parent, int fill, int stroke) {
         LinearLayout l = column();
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(CARD);
-        g.setCornerRadius(dp(14));
-        if (cor != null) g.setStroke(dp(2), Color.parseColor(cor));
-        l.setBackground(g);
-        l.setPadding(dp(14), dp(12), dp(14), dp(14));
+        l.setBackground(ui.shape(fill, Ui.RADIUS, stroke));
+        l.setPadding(dp(16), dp(14), dp(16), dp(14));
+        l.setElevation(dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(10);
-        page.addView(l, lp);
+        lp.topMargin = dp(12);
+        parent.addView(l, lp);
         return l;
     }
 
-    private void bar(LinearLayout l, long part, long total) {
-        ProgressBar p = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        p.setMax(1000);
-        p.setProgress(total <= 0 ? 0 : (int) Math.min(1000, part * 1000 / total));
-        l.addView(p, new LinearLayout.LayoutParams(-1, dp(18)));
+    private LinearLayout box(String cor) {
+        return card(page, Ui.SURFACE, cor == null ? Ui.LINE : Ui.alpha(Color.parseColor(cor), 0x66));
     }
 
-    private EditText field(String label, String value, boolean numeric) {
-        page.addView(text(label, 15, MUTED));
-        EditText e = new EditText(this);
-        e.setHint(label);
-        e.setText(value);
-        e.setTextSize(19);
-        e.setTextColor(Color.WHITE);
-        e.setHintTextColor(0xFF5B6472);
-        e.setInputType(numeric ? InputType.TYPE_CLASS_PHONE : InputType.TYPE_CLASS_TEXT);
+    private void clickable(View v, Runnable r) {
+        GradientDrawable g = v.getBackground() instanceof GradientDrawable ? (GradientDrawable) v.getBackground() : ui.shape(0, Ui.RADIUS_SMALL, 0);
+        v.setBackground(ui.ripple(g, Ui.RADIUS));
+        Ui.pressable(v);
+        v.setOnClickListener(x -> guard(r));
+    }
+
+    /** Aviso com ícone; toque opcional. */
+    private void banner(int icon, String s, int color, Runnable onTap) {
+        LinearLayout l = card(page, Ui.alpha(color, 0x18), Ui.alpha(color, 0x55));
+        LinearLayout r = ui.row();
+        r.addView(ui.icon(icon, color, 22));
+        TextView t = ui.text(s, Ui.BODY, Ui.TEXT, false);
+        t.setPadding(dp(12), 0, 0, 0);
+        r.addView(t, Ui.weight());
+        if (onTap != null) { r.addView(ui.icon(R.drawable.ic_arrow, color, 18)); clickable(l, onTap); }
+        l.addView(r);
+    }
+
+    private void empty(int icon, String s) {
+        LinearLayout l = card(page, Ui.SURFACE, Ui.LINE);
+        l.setGravity(Gravity.CENTER_HORIZONTAL);
+        l.setPadding(dp(20), dp(28), dp(20), dp(28));
+        l.addView(ui.icon(icon, Ui.MUTED, 44));
+        TextView t = text(s, Ui.BODY, Ui.MUTED);
+        t.setGravity(Gravity.CENTER);
+        l.addView(t);
+    }
+
+    private void errorSlot(View v) {
+        TextView e = ui.text("", Ui.CAPTION, Ui.DANGER, false);
+        e.setVisibility(View.GONE);
+        errors.put(v, e);
         page.addView(e);
+    }
+
+    private void label(String s) {
+        TextView t = ui.text(s, Ui.CAPTION, Ui.MUTED, true);
+        t.setPadding(dp(2), dp(14), 0, dp(6));
+        page.addView(t);
+    }
+
+    private EditText input(String hint) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setContentDescription(hint);
+        e.setTextSize(16);
+        e.setTextColor(Ui.TEXT);
+        e.setHintTextColor(0xFF5E7270);
+        e.setSingleLine(true);
+        e.setMinHeight(dp(52));
+        e.setPadding(dp(14), dp(12), dp(14), dp(12));
+        e.setBackground(ui.shape(Ui.SURFACE, Ui.RADIUS_SMALL, Ui.LINE));
+        e.setOnFocusChangeListener((v, focus) ->
+                e.setBackground(ui.shape(Ui.SURFACE, Ui.RADIUS_SMALL, focus ? Ui.PRIMARY : Ui.LINE)));
         return e;
     }
 
-    private Spinner select(String label, List<String> options, int index) {
-        page.addView(text(label, 15, MUTED));
-        Spinner s = new Spinner(this);
-        ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, options);
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        s.setAdapter(a);
-        s.setSelection(Math.max(0, index));
-        s.setMinimumHeight(dp(48));
-        page.addView(s);
-        return s;
+    private EditText field(String name, String value, boolean numeric) {
+        label(name);
+        EditText e = input(name);
+        e.setText(value);
+        e.setInputType(numeric ? InputType.TYPE_CLASS_PHONE : InputType.TYPE_CLASS_TEXT);
+        page.addView(e);
+        errorSlot(e);
+        return e;
     }
 
-    private CheckBox check(String label, boolean v) {
-        CheckBox c = new CheckBox(this);
-        c.setText(label);
-        c.setTextSize(17);
-        c.setTextColor(Color.WHITE);
+    /** Máscara de dinheiro: os dígitos entram pelos centavos. Vazio continua vazio. */
+    private static void mask(EditText e) {
+        e.setInputType(InputType.TYPE_CLASS_PHONE);
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            boolean busy;
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(android.text.Editable s) {
+                if (busy) return;
+                String raw = s.toString(), digits = raw.replaceAll("\\D", "").replaceFirst("^0+", "");
+                if (digits.length() > 12) digits = digits.substring(0, 12);
+                String out = "";
+                if (!raw.replaceAll("\\D", "").isEmpty()) {
+                    long v = digits.isEmpty() ? 0 : Long.parseLong(digits);
+                    String whole = String.format(new Locale("pt", "BR"), "%,d", v / 100);
+                    out = (raw.startsWith("-") ? "-" : "") + whole + "," + String.format(Locale.ROOT, "%02d", v % 100);
+                } else if (raw.startsWith("-")) out = "-";
+                busy = true;
+                s.replace(0, s.length(), out);
+                busy = false;
+            }
+        });
+    }
+
+    private EditText moneyField(String name, String value) {
+        EditText e = field(name, "", true);
+        mask(e);
+        e.setText(value);
+        return e;
+    }
+
+    /** Seletor em folha inferior, com a mesma leitura do antigo Spinner. */
+    private final class Picker {
+        final List<String> options;
+        private int index;
+        final TextView view;
+        java.util.function.IntConsumer onChange;
+
+        Picker(String name, List<String> options, int start) {
+            this.options = options;
+            index = options.isEmpty() ? -1 : Math.max(0, start);
+            label(name);
+            view = ui.text("", 16, Ui.TEXT, false);
+            view.setGravity(Gravity.CENTER_VERTICAL);
+            view.setMinHeight(dp(52));
+            view.setPadding(dp(14), dp(12), dp(14), dp(12));
+            view.setBackground(ui.shape(Ui.SURFACE, Ui.RADIUS_SMALL, Ui.LINE));
+            view.setContentDescription(name);
+            android.graphics.drawable.Drawable d = getDrawable(R.drawable.ic_arrow).mutate();
+            d.setTint(Ui.MUTED);
+            view.setCompoundDrawablesWithIntrinsicBounds(null, null, d, null);
+            clickable(view, () -> {
+                List<Runnable> actions = new ArrayList<>();
+                for (int i = 0; i < options.size(); i++) {
+                    final int n = i;
+                    actions.add(() -> {
+                        index = n;
+                        view.setText(options.get(n));
+                        if (onChange != null) onChange.accept(n);
+                    });
+                }
+                menu(name, options, null, actions);
+            });
+            view.setText(index < 0 ? "—" : options.get(index));
+            page.addView(view);
+            errorSlot(view);
+        }
+
+        int getSelectedItemPosition() { return index; }
+        String getSelectedItem() { return options.get(index); }
+    }
+
+    private Picker select(String name, List<String> options, int index) { return new Picker(name, options, index); }
+
+    private Switch check(String name, boolean v) {
+        Switch c = new Switch(this);
+        c.setText(name);
+        c.setTextSize(Ui.BODY);
+        c.setTextColor(Ui.TEXT);
         c.setChecked(v);
-        page.addView(c);
+        c.setMinHeight(dp(52));
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        c.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{Ui.PRIMARY, Ui.MUTED}));
+        c.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{Ui.alpha(Ui.PRIMARY, 0x88), Ui.LINE}));
+        page.addView(c, new LinearLayout.LayoutParams(-1, -2));
         return c;
     }
 
+    private void menu(String title, List<String> labels, int[] icons, List<Runnable> actions) {
+        LinearLayout l = column();
+        l.addView(ui.text(title, Ui.SECTION, Ui.TEXT, true));
+        android.app.Dialog d = ui.sheet(l);
+        for (int i = 0; i < labels.size(); i++) {
+            final int n = i;
+            boolean danger = labels.get(i).startsWith("Excluir");
+            LinearLayout r = ui.row();
+            r.setMinimumHeight(dp(52));
+            if (icons != null) r.addView(ui.icon(icons[i], danger ? Ui.DANGER : Ui.MUTED, 22));
+            TextView t = ui.text(labels.get(i), 16, danger ? Ui.DANGER : Ui.TEXT, false);
+            t.setPadding(icons == null ? 0 : dp(14), dp(12), 0, dp(12));
+            r.addView(t, Ui.weight());
+            clickable(r, () -> { d.dismiss(); actions.get(n).run(); });
+            l.addView(r);
+        }
+        d.show();
+    }
+
+    /** Confirmação em folha; o botão destrutivo fica separado, embaixo de "Cancelar". */
+    private void ask(String title, View extra, String[] labels, Runnable[] actions, boolean danger) {
+        LinearLayout l = column();
+        TextView t = ui.text(title, Ui.SECTION, Ui.TEXT, true);
+        t.setPadding(0, 0, 0, dp(8));
+        l.addView(t);
+        if (extra != null) l.addView(extra);
+        android.app.Dialog d = ui.sheet(l);
+        Button[] made = new Button[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            final int n = i;
+            made[i] = button(labels[i], i == 0 ? (danger ? 0xFF7F1D1D : ACCENT) : CARD, () -> {
+                d.dismiss();
+                if (actions[n] != null) { haptic(); actions[n].run(); }
+            });
+        }
+        if (danger && made.length == 2) {
+            l.addView(made[1]);
+            ((LinearLayout.LayoutParams) made[0].getLayoutParams()).topMargin = dp(28);
+            l.addView(made[0]);
+        } else for (Button b : made) l.addView(b);
+        d.show();
+    }
+
     private void confirm(String msg, Runnable yes) {
-        new AlertDialog.Builder(this).setMessage(msg).setPositiveButton("Sim", (d, w) -> guard(yes)).setNegativeButton("Não", null).show();
+        boolean danger = msg.startsWith("Remover") || msg.startsWith("Apagar") || msg.startsWith("Excluir");
+        ask(msg, null, new String[]{"Sim", "Não"}, new Runnable[]{yes, null}, danger);
     }
 
     private void go(Runnable r) { stack.add(r); render(); }
@@ -303,10 +520,11 @@ public class MainActivity extends Activity {
     }
 
     private String bankName(String id) { JSONObject b = find("banks", id); return b == null ? "?" : b.optString("nome"); }
-    private static String brl(long v) { return Core.money(v, "BRL"); }
+    private String brl(long v) { return cash(v, "BRL"); }
+    private String cash(long v, String currency) { return hidden() ? "••••" : Core.money(v, currency); }
     private static boolean credit(JSONObject c) { return c.optString("tipo").equals("Crédito"); }
     private static long avail(JSONObject c) { return Math.max(0, c.optLong("limite") - c.optLong("usado")); }
-    private String balance(JSONObject b) { return b.has("saldo") ? Core.money(b.optLong("saldo"), b.optString("moeda", "BRL")) : "saldo não informado"; }
+    private String balance(JSONObject b) { return b.has("saldo") ? cash(b.optLong("saldo"), b.optString("moeda", "BRL")) : "saldo não informado"; }
     private static String input(JSONObject o, String k) { return o.has(k) ? Core.plain(o.optLong(k)) : ""; }
     private static String s(EditText e) { return e.getText().toString().trim(); }
     private static Long cents(EditText e) {
@@ -459,12 +677,12 @@ public class MainActivity extends Activity {
         title(old == null ? "Novo banco" : "Editar banco");
         EditText name = field("Nome do banco", b.optString("nome"), false);
         List<String> types = Arrays.asList("Corrente", "Pagamento", "Multimoeda", "Investimento");
-        Spinner type = select("Tipo de conta", types, types.indexOf(b.optString("tipo")));
+        Picker type = select("Tipo de conta", types, types.indexOf(b.optString("tipo")));
         EditText saldo = field("Saldo atual (vazio = não informado)", input(b, "saldo"), true);
         EditText cur = field("Moeda (BRL, USD, EUR...)", b.optString("moeda", "BRL"), false);
         List<String> colors = Arrays.asList("Azul", "Roxo", "Cinza", "Verde", "Laranja", "Vermelho");
         List<String> hex = Arrays.asList("#00A8E8", "#7C3AED", "#9CA3AF", "#22C55E", "#F97316", "#EF4444");
-        Spinner color = select("Cor", colors, hex.indexOf(b.optString("cor")));
+        Picker color = select("Cor", colors, hex.indexOf(b.optString("cor")));
         add("Salvar", () -> {
             if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o nome");
             String code = s(cur).toUpperCase(Locale.ROOT);
@@ -487,7 +705,7 @@ public class MainActivity extends Activity {
         })));
     }
 
-    private Spinner bankSelect(String current) {
+    private Picker bankSelect(String current) {
         List<String> names = new ArrayList<>();
         int sel = 0;
         for (JSONObject b : list("banks")) {
@@ -497,7 +715,7 @@ public class MainActivity extends Activity {
         return select("Banco", names, sel);
     }
 
-    private String chosenBank(Spinner s) {
+    private String chosenBank(Picker s) {
         if (s.getSelectedItemPosition() < 0) throw new IllegalArgumentException("Cadastre um banco primeiro");
         return list("banks").get(s.getSelectedItemPosition()).optString("id");
     }
@@ -506,9 +724,9 @@ public class MainActivity extends Activity {
         JSONObject c = old == null ? new JSONObject() : old;
         title(old == null ? "Novo cartão" : "Editar cartão");
         line("Nunca digite o número completo nem a senha.", MUTED);
-        Spinner bank = bankSelect(c.optString("bank"));
+        Picker bank = bankSelect(c.optString("bank"));
         EditText name = field("Apelido", c.optString("nome"), false);
-        Spinner type = select("Tipo", Arrays.asList("Crédito", "Débito"), c.optString("tipo").equals("Débito") ? 1 : 0);
+        Picker type = select("Tipo", Arrays.asList("Crédito", "Débito"), c.optString("tipo").equals("Débito") ? 1 : 0);
         EditText brand = field("Bandeira", c.optString("bandeira"), false);
         EditText last = field("Últimos 4 dígitos", c.optString("final"), true);
         last.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)});
@@ -520,8 +738,8 @@ public class MainActivity extends Activity {
         EditText date = field("Vencimento desta fatura (dd/mm/aaaa, opcional)",
                 c.optString("data").isEmpty() ? "" : LocalDate.parse(c.optString("data")).format(Core.BR), false);
         EditText rate = field("Juros do Pix no cartão (% ao mês)", c.has("taxa") ? String.valueOf(c.optDouble("taxa")).replace('.', ',') : "", true);
-        CheckBox wallet = check("Está na carteira do celular (Google Wallet)", c.optBoolean("wallet"));
-        CheckBox std = check("É o padrão de aproximação", c.optBoolean("padrao"));
+        Switch wallet = check("Está na carteira do celular (Google Wallet)", c.optBoolean("wallet"));
+        Switch std = check("É o padrão de aproximação", c.optBoolean("padrao"));
         add("Salvar", () -> {
             if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o apelido");
             if (!s(last).isEmpty() && !s(last).matches("\\d{4}")) throw new IllegalArgumentException("Informe exatamente 4 dígitos");
@@ -567,12 +785,12 @@ public class MainActivity extends Activity {
     private void boxForm(JSONObject old) {
         JSONObject o = old == null ? new JSONObject() : old;
         title(old == null ? "Novo cofrinho" : "Editar cofrinho");
-        Spinner bank = bankSelect(o.optString("bank"));
+        Picker bank = bankSelect(o.optString("bank"));
         EditText name = field("Nome do objetivo", o.optString("nome"), false);
         EditText value = field("Valor guardado", input(o, "valor"), true);
         EditText goal = field("Meta", input(o, "meta"), true);
         EditText cdi = field("Rendimento (% do CDI)", o.has("cdi") ? "" + o.optInt("cdi") : "", true);
-        CheckBox fgc = check("Tem cobertura do FGC", o.optBoolean("fgc"));
+        Switch fgc = check("Tem cobertura do FGC", o.optBoolean("fgc"));
         add("Salvar", () -> {
             if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o nome");
             if (!s(cdi).isEmpty() && !s(cdi).matches("\\d{1,4}")) throw new IllegalArgumentException("CDI: só o número, ex.: 100");
@@ -760,7 +978,7 @@ public class MainActivity extends Activity {
         List<String> options = new ArrayList<>();
         options.add("Criar banco com o apelido");
         for (JSONObject b : list("banks")) options.add(b.optString("nome"));
-        Spinner target = select("Ligar a qual banco", options, 0);
+        Picker target = select("Ligar a qual banco", options, 0);
         add("Adicionar conexão", () -> {
             if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o apelido");
             if (!s(item).matches("[0-9a-fA-F-]{36}")) throw new IllegalArgumentException("itemId inválido (36 caracteres)");
@@ -849,7 +1067,7 @@ public class MainActivity extends Activity {
             page.addView(b);
         }
         EditText dest = field("Chave Pix ou código copia e cola", draftDest, false);
-        Spinner type = select("Tipo de chave", KEY_TYPES, draftType);
+        Picker type = select("Tipo de chave", KEY_TYPES, draftType);
         EditText value = field("Valor (vazio se o código já tiver)", draftValue, true);
         EditText name = field("Nome do recebedor (opcional)", draftName, false);
         EditText city = field("Cidade do recebedor (opcional)", draftCity, false);
@@ -1198,7 +1416,7 @@ public class MainActivity extends Activity {
     private void settings() {
         title("Ajustes");
         JSONObject cfg = data.optJSONObject("cfg");
-        CheckBox lock = check("Pedir biometria/PIN ao abrir", cfg.optBoolean("lock", true));
+        Switch lock = check("Pedir biometria/PIN ao abrir", cfg.optBoolean("lock", true));
         if (!getSystemService(KeyguardManager.class).isDeviceSecure())
             line("Seu celular não tem bloqueio de tela, então a trava não funciona. Ative um PIN no Android.", BAD);
         EditText min = field("Avisar quando o saldo ficar abaixo de", Core.plain(cfg.optLong("min")), true);
