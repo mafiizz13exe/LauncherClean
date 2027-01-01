@@ -805,6 +805,9 @@ public class MainActivity extends Activity {
     private void alerts() {
         long min = data.optJSONObject("cfg").optLong("min");
         for (JSONObject b : list("banks"))
+            if (!b.optString("erro").isEmpty())
+                banner(R.drawable.ic_sync, b.optString("nome") + ": " + b.optString("erro"), Ui.DANGER, () -> go(() -> bankDetail(b)));
+        for (JSONObject b : list("banks"))
             if (b.has("saldo") && b.optString("moeda", "BRL").equals("BRL") && b.optLong("saldo") < min)
                 banner(R.drawable.ic_alert, "Saldo baixo em " + b.optString("nome") + ": " + balance(b), Ui.WARN, () -> go(() -> bankDetail(b)));
         for (JSONObject c : list("cards")) {
