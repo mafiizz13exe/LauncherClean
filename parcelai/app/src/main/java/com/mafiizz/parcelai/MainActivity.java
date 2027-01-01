@@ -1879,12 +1879,13 @@ public class MainActivity extends Activity {
 
     private void tap() {
         title("Pagar por aproximação");
-        EditText value = field("Valor da compra (opcional)", draftValue = "", true);
+        draftValue = "";
+        EditText value = moneyField("Valor da compra (opcional)", "");
         add("Recomendar cartão", () -> {
             long v = zero(cents(value));
             go(() -> recommend(v));
         });
-        add("Abrir carteira", this::wallet);
+        page.addView(button("Abrir carteira", CARD, R.drawable.ic_nfc, this::wallet));
     }
 
     private void wallet() {
@@ -1907,7 +1908,7 @@ public class MainActivity extends Activity {
                 .thenComparing(c -> -daysToDue(c))
                 .thenComparingDouble(c -> (double) c.optLong("usado") / c.optLong("limite")));
         if (ok.isEmpty()) {
-            line("Nenhum cartão de crédito com limite suficiente.", WARN);
+            banner(R.drawable.ic_alert, "Nenhum cartão de crédito com limite suficiente.", Ui.WARN, null);
             for (JSONObject c : list("cards")) {
                 JSONObject b = find("banks", c.optString("bank"));
                 if (!credit(c) && b != null && b.optLong("saldo") >= v) ok.add(c);
@@ -1915,9 +1916,9 @@ public class MainActivity extends Activity {
         }
         for (int i = 0; i < ok.size(); i++) {
             JSONObject c = ok.get(i);
-            LinearLayout l = box(i == 0 ? "#22C55E" : null);
-            l.addView(text((i == 0 ? "✓ Use este cartão: " : "") + c.optString("nome")
-                    + (c.optString("final").isEmpty() ? "" : " •••• " + c.optString("final")), 20, Color.WHITE));
+            LinearLayout l = box(i == 0 ? "#34D399" : null);
+            l.addView(ui.text((i == 0 ? "Use este cartão: " : "") + c.optString("nome")
+                    + (c.optString("final").isEmpty() ? "" : " •••• " + c.optString("final")), Ui.SECTION, i == 0 ? Ui.OK : Ui.TEXT, true));
             long days = daysToDue(c);
             l.addView(text((credit(c) ? "Livre " + brl(avail(c)) : "Débito") + (days >= 0 && credit(c) ? " · vence em " + days + " dias" : "")
                     + (c.optBoolean("wallet") ? "" : " · não marcado como na carteira"), 15, MUTED));
@@ -1929,12 +1930,13 @@ public class MainActivity extends Activity {
                 data.optJSONArray("history").put(h);
                 apply(h, 1);
                 save();
+                haptic();
                 toast("Compra registrada. Desfaça no Histórico se precisar.");
                 tabTo(0);
                 go(this::history);
             }));
         }
-        line("Na carteira, selecione o cartão indicado. O Android não deixa este app escolher o cartão.", WARN);
+        banner(R.drawable.ic_info, "Na carteira, selecione o cartão indicado. O Android não deixa este app escolher o cartão.", Ui.WARN, null);
         add("Abrir carteira", this::wallet);
     }
 
@@ -1967,67 +1969,139 @@ public class MainActivity extends Activity {
                 .format(java.time.format.DateTimeFormatter.ofPattern("MM/yyyy"));
     }
 
-    private Spinner filter(String label, List<String> options, String current, java.util.function.Consumer<String> set) {
-        Spinner s = select(label, options, options.indexOf(current));
-        s.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(AdapterView<?> a, View v, int pos, long id) {
-                String chosen = options.get(pos);
-                String shown = options.contains(current) ? current : options.get(0);
-                if (!chosen.equals(shown)) { set.accept(chosen); render(); }
-            }
-            public void onNothingSelected(AdapterView<?> a) { }
-        });
-        return s;
-    }
-
     private void history() {
         title("Histórico");
         List<JSONObject> all = list("history");
         Collections.reverse(all);
-        List<String> months = new ArrayList<>(Collections.singletonList("Todos")), origins = new ArrayList<>(Collections.singletonList("Todos"));
-        for (JSONObject h : all) if (!months.contains(month(h))) months.add(month(h));
+        List<String> months = new ArrayList<>(Collections.singletonList("Todos"));
+        for (JSONObject h : all) if (months.size() < 6 && !months.contains(month(h))) months.add(month(h));
+        if (!months.contains(filterMonth)) filterMonth = "Todos";
+        chips(months, months.indexOf(filterMonth), n -> { filterMonth = months.get(n); render(); });
+        List<String> origins = new ArrayList<>(Collections.singletonList("Todos"));
         for (JSONObject b : list("banks")) origins.add(b.optString("nome"));
         for (JSONObject c : list("cards")) origins.add("Cartão: " + c.optString("nome"));
-        filter("Mês", months, filterMonth, x -> filterMonth = x);
-        filter("Banco ou cartão", origins, filterBank, x -> filterBank = x);
+        if (!origins.contains(filterBank)) filterBank = "Todos";
+        Picker origin = select("Banco ou cartão", origins, origins.indexOf(filterBank));
+        origin.onChange = n -> { filterBank = origins.get(n); render(); };
 
-        String now = YearMonth.now().format(java.time.format.DateTimeFormatter.ofPattern("MM/yyyy"));
-        section("Gasto este mês por cartão");
-        for (JSONObject c : list("cards")) {
-            long sum = 0;
-            for (JSONObject h : all)
-                if (h.optString("card").equals(c.optString("id")) && month(h).equals(now) && h.optBoolean("aplicado")) sum += h.optLong("total");
-            line(c.optString("nome") + ": " + brl(sum), MUTED);
-        }
-        section("Lançamentos");
+        List<JSONObject> shown = new ArrayList<>();
         for (JSONObject h : all) {
             if (!filterMonth.equals("Todos") && !month(h).equals(filterMonth)) continue;
             JSONObject c = find("cards", h.optString("card"));
             if (!filterBank.equals("Todos") && !filterBank.equals(bankName(h.optString("bank")))
                     && !(c != null && filterBank.equals("Cartão: " + c.optString("nome")))) continue;
-            boolean isPix = h.optString("tipo").equals("pix");
-            LinearLayout l = box(null);
-            String status = isPix ? (h.optBoolean("enviado") ? "Pago" : "Preparado") : (h.optBoolean("aplicado") ? "Registrado" : "Desfeito");
-            l.addView(text(brl(h.optLong("valor")) + " · " + h.optString("dest"), 18, Color.WHITE));
-            l.addView(text(new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", new Locale("pt", "BR")).format(new Date(h.optLong("quando")))
-                    + "\n" + h.optString("origem") + " · " + status, 15, MUTED));
-            if (isPix) {
-                if (!h.optBoolean("enviado")) l.addView(button("Marcar como pago", ACCENT, () -> markPaid(h)));
-                l.addView(button("Repetir este Pix", 0xFF2A303B, () -> {
-                    draftDest = h.optString("codigo"); draftValue = Core.plain(h.optLong("valor"));
-                    draftName = draftCity = ""; draftDesc = h.optString("desc"); draftType = 0;
-                    go(this::pix);
-                }));
+            shown.add(h);
+        }
+        monthSummary(shown);
+
+        if (shown.isEmpty()) {
+            empty(R.drawable.ic_history, "Nenhum lançamento neste filtro.");
+            return;
+        }
+        LocalDate last = null;
+        LinearLayout group = null;
+        for (JSONObject h : shown) {
+            java.time.ZonedDateTime when = Instant.ofEpochMilli(h.optLong("quando")).atZone(ZoneId.systemDefault());
+            if (!when.toLocalDate().equals(last)) {
+                last = when.toLocalDate();
+                section(dayName(last));
+                group = card(page, Ui.SURFACE, Ui.LINE);
+            } else divider(group);
+            entry(group, h, when.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")));
+        }
+    }
+
+    private void monthSummary(List<JSONObject> shown) {
+        long spent = 0, prepared = 0;
+        for (JSONObject h : shown) {
+            if (h.optBoolean("aplicado")) spent += h.optLong("total");
+            else if (h.optString("tipo").equals("pix") && !h.optBoolean("enviado")) prepared += h.optLong("total");
+        }
+        long received = 0;
+        JSONObject tx = data.optJSONObject("tx");
+        String prefix = filterMonth.equals("Todos") ? "" : filterMonth.substring(3) + "-" + filterMonth.substring(0, 2);
+        for (JSONObject b : list("banks")) {
+            if (!filterBank.equals("Todos") && !filterBank.equals(b.optString("nome"))) continue;
+            JSONArray a = tx == null ? null : tx.optJSONArray(b.optString("id"));
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject t = a.optJSONObject(i);
+                if (t.optBoolean("entrada") && !t.optBoolean("cartao") && t.optString("moeda", "BRL").equals("BRL")
+                        && t.optString("data").startsWith(prefix)) received += t.optLong("valor");
             }
-            if (h.optBoolean("aplicado")) l.addView(button("Desfazer lançamento", 0xFF2A303B, () ->
+        }
+        LinearLayout l = box(null);
+        LinearLayout r = ui.row();
+        String[][] totals = {{"Gasto", brl(spent)}, {"Recebido", brl(received)}, {"Preparado", brl(prepared)}};
+        for (String[] t : totals) {
+            LinearLayout c = column();
+            c.addView(ui.text(t[0], 12, Ui.MUTED, false));
+            c.addView(ui.text(Ui.money(t[1]), Ui.BODY, Ui.TEXT, true));
+            r.addView(c, Ui.weight());
+        }
+        l.addView(r);
+        l.addView(ui.text("Recebido vem do extrato automático (últimos 30 dias).", 12, Ui.MUTED, false));
+
+        Map<String, Long> perCard = new LinkedHashMap<>();
+        long max = 0;
+        for (JSONObject c : list("cards")) {
+            long sum = 0;
+            for (JSONObject h : shown)
+                if (h.optString("card").equals(c.optString("id")) && h.optBoolean("aplicado")) sum += h.optLong("total");
+            if (sum > 0) perCard.put(c.optString("nome"), sum);
+            max = Math.max(max, sum);
+        }
+        if (perCard.isEmpty()) return;
+        l.addView(ui.text("Gasto por cartão", Ui.BODY, Ui.TEXT, true));
+        for (Map.Entry<String, Long> e : perCard.entrySet()) {
+            l.addView(ui.text(e.getKey() + " · " + brl(e.getValue()), Ui.CAPTION, Ui.MUTED, false));
+            l.addView(ui.progress(e.getValue(), max, Ui.PRIMARY));
+        }
+    }
+
+    private void entry(LinearLayout group, JSONObject h, String hour) {
+        boolean isPix = h.optString("tipo").equals("pix"), paid = h.optBoolean("enviado"), applied = h.optBoolean("aplicado");
+        String status = isPix ? (paid ? "Pago" : "Preparado") : (applied ? "Registrado" : "Desfeito");
+        int color = status.equals("Preparado") ? Ui.WARN : status.equals("Desfeito") ? Ui.MUTED : Ui.OK;
+        LinearLayout row = ui.item(ui.tile(isPix ? R.drawable.ic_pix : R.drawable.ic_nfc, color), h.optString("dest"),
+                hour + " · " + h.optString("origem"), null, false);
+        LinearLayout right = column();
+        right.setGravity(Gravity.END);
+        right.setPadding(dp(8), 0, 0, 0);
+        right.addView(ui.text(Ui.money(brl(h.optLong("valor"))), Ui.BODY, Ui.TEXT, true));
+        right.addView(ui.pill(status, color));
+        row.addView(right);
+        clickable(row, () -> entryMenu(h));
+        group.addView(row);
+    }
+
+    private void entryMenu(JSONObject h) {
+        boolean isPix = h.optString("tipo").equals("pix");
+        List<String> labels = new ArrayList<>();
+        List<Integer> icons = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        if (isPix) {
+            if (!h.optBoolean("enviado")) {
+                labels.add("Marcar como pago"); icons.add(R.drawable.ic_check); actions.add(() -> markPaid(h));
+            }
+            labels.add("Repetir Pix"); icons.add(R.drawable.ic_sync); actions.add(() -> {
+                draftDest = h.optString("codigo"); draftValue = Core.plain(h.optLong("valor"));
+                draftName = draftCity = ""; draftDesc = h.optString("desc"); draftType = 0;
+                go(this::pix);
+            });
+            String code = h.optString("payload", h.optString("codigo"));
+            labels.add("Copiar código"); icons.add(R.drawable.ic_copy); actions.add(() -> copy(code));
+        }
+        if (h.optBoolean("aplicado")) {
+            labels.add("Desfazer lançamento"); icons.add(R.drawable.ic_history); actions.add(() ->
                     confirm("Devolver o valor ao saldo/limite?", () -> {
                         apply(h, -1);
                         if (isPix) put(h, "enviado", false);
                         save();
                         render();
-                    })));
+                    }));
         }
-        if (all.isEmpty()) line("Nada por aqui ainda.", MUTED);
+        if (labels.isEmpty()) { toast("Sem ações para este lançamento"); return; }
+        menu(h.optString("dest"), labels, icons.stream().mapToInt(Integer::intValue).toArray(), actions);
     }
 
     // ---------- ajustes e backup ----------
@@ -2081,6 +2155,17 @@ public class MainActivity extends Activity {
         if (req == REQ_SCAN) {
             draftDest = i.getStringExtra("qr");
             render();
+            try {
+                Core.Pix p = Core.parseBrCode(draftDest);
+                if (p.value != null) {
+                    String code = draftDest, who = !p.name.isEmpty() ? p.name : !p.key.isEmpty() ? p.key : "Cobrança por QR Code";
+                    long v = p.value;
+                    draftCode = code;
+                    draftDesc = "";
+                    haptic();
+                    go(() -> origins(code, who, v));
+                }
+            } catch (IllegalArgumentException e) { toast(e.getMessage()); }
             return;
         }
         Uri uri = i.getData();
