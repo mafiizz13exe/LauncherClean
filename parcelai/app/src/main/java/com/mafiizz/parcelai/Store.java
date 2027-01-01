@@ -103,6 +103,7 @@ final class Store {
     /** Cadastro inicial: saldos ficam em branco (sem a chave "saldo"). */
     private static JSONObject seed() throws JSONException {
         JSONObject d = empty();
+        d.getJSONObject("cfg").remove("v12"); // deixa migrate() incluir Neon e PicPay
         String mp = bank(d, "Mercado Pago", "Pagamento", "#00A8E8");
         String rv = bank(d, "Revolut Standard", "Multimoeda", "#7C3AED");
         String c6 = bank(d, "C6 Bank", "Corrente", "#9CA3AF");
