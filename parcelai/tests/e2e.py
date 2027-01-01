@@ -11,7 +11,15 @@ def nodes():
 
 def find(txt, scrolls=8, cls="", exact=False):
     for _ in range(scrolls):
-        for n in nodes():
+        tree = nodes()
+        if any("isn't responding" in n.get("text", "") for n in tree):  # ANR do launcher do emulador
+            for n in tree:
+                if n.get("text") == "Wait":
+                    x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+                    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+                    time.sleep(3)
+            tree = nodes()
+        for n in tree:
             got = [n.get("text", "").lower(), n.get("content-desc", "").lower()]
             if (txt.lower() in got if exact else any(txt.lower() in g for g in got)) and cls in n.get("class", ""):
                 return n
