@@ -265,9 +265,12 @@ public class MainActivity extends Activity {
         if (icon != 0) {
             android.graphics.drawable.Drawable d = getDrawable(icon).mutate();
             d.setTint(fg);
-            d.setBounds(0, 0, dp(20), dp(20));
-            b.setCompoundDrawables(d, null, null, null);
-            b.setCompoundDrawablePadding(dp(8));
+            d.setBounds(0, 0, dp(18), dp(18));
+            // ícone junto do texto, os dois centralizados
+            android.text.SpannableString label = new android.text.SpannableString("\u00A0\u00A0\u00A0" + s);
+            int align = Build.VERSION.SDK_INT >= 29 ? android.text.style.ImageSpan.ALIGN_CENTER : android.text.style.ImageSpan.ALIGN_BASELINE;
+            label.setSpan(new android.text.style.ImageSpan(d, align), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.setText(label);
         }
         Ui.pressable(b);
         b.setOnClickListener(v -> guard(r));
@@ -1901,6 +1904,7 @@ public class MainActivity extends Activity {
             ok.animate().scaleX(1).scaleY(1).setDuration(350).setInterpolator(new android.view.animation.OvershootInterpolator()).start();
         }
         TextView t = ui.text("Código copiado", Ui.TITLE, Ui.TEXT, true);
+        t.setGravity(Gravity.CENTER);
         t.setPadding(0, dp(18), 0, dp(6));
         l.addView(t);
         TextView msg = ui.text("Agora é só colar em Pix copia e cola no app do banco, conferir recebedor e valor de " + Core.money(v, "BRL")

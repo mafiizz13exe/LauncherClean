@@ -140,6 +140,7 @@ final class Ui {
     LinearLayout row() {
         LinearLayout l = new LinearLayout(c);
         l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setBaselineAligned(false); // evita bordas cortadas em cards lado a lado
         return l;
     }
 
