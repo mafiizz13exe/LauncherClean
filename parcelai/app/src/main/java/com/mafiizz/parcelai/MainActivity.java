@@ -1158,22 +1158,22 @@ public class MainActivity extends Activity {
         EditText name = field("Nome do banco", b.optString("nome"), false);
         List<String> types = Arrays.asList("Corrente", "Pagamento", "Multimoeda", "Investimento");
         Picker type = select("Tipo de conta", types, types.indexOf(b.optString("tipo")));
-        EditText saldo = field("Saldo atual (vazio = não informado)", input(b, "saldo"), true);
+        EditText saldo = moneyField("Saldo atual (vazio = não informado)", input(b, "saldo"));
         EditText cur = field("Moeda (BRL, USD, EUR...)", b.optString("moeda", "BRL"), false);
         List<String> colors = Arrays.asList("Azul", "Roxo", "Cinza", "Verde", "Laranja", "Vermelho");
         List<String> hex = Arrays.asList("#00A8E8", "#7C3AED", "#9CA3AF", "#22C55E", "#F97316", "#EF4444");
-        Picker color = select("Cor", colors, hex.indexOf(b.optString("cor")));
+        int[] color = swatches(colors, hex, Math.max(0, hex.indexOf(b.optString("cor"))));
         add("Salvar", () -> {
-            if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o nome");
+            if (s(name).isEmpty()) throw new FieldError(name, "Informe o nome");
             String code = s(cur).toUpperCase(Locale.ROOT);
-            if (!code.matches("[A-Z]{3}")) throw new IllegalArgumentException("Moeda com 3 letras, ex.: BRL");
+            if (!code.matches("[A-Z]{3}")) throw new FieldError(cur, "Moeda com 3 letras, ex.: BRL");
             Long v = Core.parseMoney(s(saldo));
             if (!Objects.equals(v, b.has("saldo") ? b.optLong("saldo") : null)) put(b, "quando", v == null ? null : System.currentTimeMillis());
             put(b, "saldo", v);
             put(b, "nome", s(name));
             put(b, "tipo", type.getSelectedItem());
             put(b, "moeda", code);
-            put(b, "cor", hex.get(color.getSelectedItemPosition()));
+            put(b, "cor", hex.get(color[0]));
             if (old == null) { put(b, "id", Store.id()); data.optJSONArray("banks").put(b); }
             saveBack();
         });
@@ -1183,6 +1183,72 @@ public class MainActivity extends Activity {
             remove("banks", "id", b.optString("id"));
             saveBack();
         })));
+    }
+
+    private int[] swatches(List<String> names, List<String> hex, int start) {
+        int[] chosen = {start};
+        label("Cor");
+        LinearLayout row = ui.row();
+        List<TextView> all = new ArrayList<>();
+        for (int i = 0; i < hex.size(); i++) {
+            final int n = i;
+            TextView t = ui.text(i == start ? "✓" : "", 18, Color.WHITE, true);
+            t.setGravity(Gravity.CENTER);
+            t.setBackground(ui.shape(Color.parseColor(hex.get(i)), 24, 0));
+            t.setContentDescription("Cor " + names.get(i));
+            t.setOnClickListener(v -> {
+                chosen[0] = n;
+                for (int k = 0; k < all.size(); k++) all.get(k).setText(k == n ? "✓" : "");
+            });
+            all.add(t);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            row.addView(t, lp);
+        }
+        page.addView(row);
+        return chosen;
+    }
+
+    private EditText picked(String name, String value) {
+        EditText e = field(name, value, false);
+        e.setFocusable(false);
+        e.setCursorVisible(false);
+        e.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_calendar, 0);
+        return e;
+    }
+
+    private EditText dayField(String name, int value) {
+        EditText e = picked(name, value > 0 ? "" + value : "");
+        e.setOnClickListener(v -> {
+            LinearLayout l = column();
+            l.addView(ui.text(name, Ui.SECTION, Ui.TEXT, true));
+            android.app.Dialog d = ui.sheet(l);
+            LinearLayout row = null;
+            for (int n = 1; n <= 35; n++) {
+                if ((n - 1) % 7 == 0) { row = ui.row(); l.addView(row); }
+                TextView t = ui.text(n <= 31 ? "" + n : "", Ui.BODY, Ui.TEXT, false);
+                t.setGravity(Gravity.CENTER);
+                final int day = n;
+                if (n <= 31) clickable(t, () -> { e.setText(String.valueOf(day)); d.dismiss(); });
+                row.addView(t, new LinearLayout.LayoutParams(0, dp(48), 1));
+            }
+            l.addView(button("Não informado", CARD, () -> { e.setText(""); d.dismiss(); }));
+            d.show();
+        });
+        return e;
+    }
+
+    private EditText dateField(String name, String value) {
+        EditText e = picked(name, value);
+        e.setOnClickListener(v -> {
+            LocalDate start = s(e).isEmpty() ? LocalDate.now() : LocalDate.parse(s(e), Core.BR);
+            android.app.DatePickerDialog d = new android.app.DatePickerDialog(this,
+                    (view, y, m, day) -> e.setText(LocalDate.of(y, m + 1, day).format(Core.BR)),
+                    start.getYear(), start.getMonthValue() - 1, start.getDayOfMonth());
+            d.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "Limpar", (x, w) -> e.setText(""));
+            d.show();
+        });
+        return e;
     }
 
     private Picker bankSelect(String current) {
@@ -1210,19 +1276,19 @@ public class MainActivity extends Activity {
         EditText brand = field("Bandeira", c.optString("bandeira"), false);
         EditText last = field("Últimos 4 dígitos", c.optString("final"), true);
         last.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)});
-        EditText limit = field("Limite total", input(c, "limite"), true);
-        EditText used = field("Limite usado", input(c, "usado"), true);
-        EditText bill = field("Fatura atual", input(c, "fatura"), true);
-        EditText close = field("Dia de fechamento", c.optInt("fecha") > 0 ? "" + c.optInt("fecha") : "", true);
-        EditText due = field("Dia de vencimento", c.optInt("venc") > 0 ? "" + c.optInt("venc") : "", true);
-        EditText date = field("Vencimento desta fatura (dd/mm/aaaa, opcional)",
-                c.optString("data").isEmpty() ? "" : LocalDate.parse(c.optString("data")).format(Core.BR), false);
+        EditText limit = moneyField("Limite total", input(c, "limite"));
+        EditText used = moneyField("Limite usado", input(c, "usado"));
+        EditText bill = moneyField("Fatura atual", input(c, "fatura"));
+        EditText close = dayField("Dia de fechamento", c.optInt("fecha"));
+        EditText due = dayField("Dia de vencimento", c.optInt("venc"));
+        EditText date = dateField("Vencimento desta fatura (opcional)",
+                c.optString("data").isEmpty() ? "" : LocalDate.parse(c.optString("data")).format(Core.BR));
         EditText rate = field("Juros do Pix no cartão (% ao mês)", c.has("taxa") ? String.valueOf(c.optDouble("taxa")).replace('.', ',') : "", true);
         Switch wallet = check("Está na carteira do celular (Google Wallet)", c.optBoolean("wallet"));
         Switch std = check("É o padrão de aproximação", c.optBoolean("padrao"));
         add("Salvar", () -> {
-            if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o apelido");
-            if (!s(last).isEmpty() && !s(last).matches("\\d{4}")) throw new IllegalArgumentException("Informe exatamente 4 dígitos");
+            if (s(name).isEmpty()) throw new FieldError(name, "Informe o apelido");
+            if (!s(last).isEmpty() && !s(last).matches("\\d{4}")) throw new FieldError(last, "Informe exatamente 4 dígitos");
             String bankId = chosenBank(bank);
             // valida tudo antes de alterar o cartão
             long lim = zero(cents(limit)), use = zero(cents(used)), fat = zero(cents(bill));
@@ -1267,13 +1333,13 @@ public class MainActivity extends Activity {
         title(old == null ? "Novo cofrinho" : "Editar cofrinho");
         Picker bank = bankSelect(o.optString("bank"));
         EditText name = field("Nome do objetivo", o.optString("nome"), false);
-        EditText value = field("Valor guardado", input(o, "valor"), true);
-        EditText goal = field("Meta", input(o, "meta"), true);
+        EditText value = moneyField("Valor guardado", input(o, "valor"));
+        EditText goal = moneyField("Meta", input(o, "meta"));
         EditText cdi = field("Rendimento (% do CDI)", o.has("cdi") ? "" + o.optInt("cdi") : "", true);
         Switch fgc = check("Tem cobertura do FGC", o.optBoolean("fgc"));
         add("Salvar", () -> {
             if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o nome");
-            if (!s(cdi).isEmpty() && !s(cdi).matches("\\d{1,4}")) throw new IllegalArgumentException("CDI: só o número, ex.: 100");
+            if (!s(cdi).isEmpty() && !s(cdi).matches("\\d{1,4}")) throw new FieldError(cdi, "Só o número, ex.: 100");
             String bankId = chosenBank(bank);
             Long v = cents(value), m = cents(goal);
             put(o, "bank", bankId);
@@ -1381,7 +1447,10 @@ public class MainActivity extends Activity {
                 syncing = false;
                 if (isDestroyed()) return;
                 refresh();
-                toast("Sincronização terminada");
+                haptic();
+                boolean failed = false;
+                for (JSONObject b : list("banks")) failed |= !b.optString("erro").isEmpty();
+                toast(failed ? "Sincronização terminada com avisos" : "Saldos atualizados");
             });
         }).start();
     }
@@ -1398,12 +1467,17 @@ public class MainActivity extends Activity {
         title("Open Finance (Pluggy)");
         line("Somente leitura: o app não move dinheiro, não faz Pix pela API e não paga fatura. Nunca peça nem digite senha de banco aqui.", WARN);
         section("Passo a passo");
-        line("1. Abra passport.pluggy.ai e crie sua conta.\n"
-                + "2. Conecte cada banco, autorizando no app do próprio banco.\n"
-                + "3. Entre em Acesso via API, ative e marque as conexões.\n"
-                + "4. Copie o Client ID e o Client Secret (o Secret aparece uma vez só).\n"
-                + "5. Em cada conexão disponível na API, copie o itemId.\n"
-                + "6. Cole abaixo e toque em Sincronizar agora.", Color.WHITE);
+        String[] steps = {"Abra passport.pluggy.ai e crie sua conta.", "Conecte cada banco, autorizando no app do próprio banco.",
+                "Entre em Acesso via API, ative e marque as conexões.", "Copie o Client ID e o Client Secret (o Secret aparece uma vez só).",
+                "Em cada conexão disponível na API, copie o itemId.", "Cole abaixo e toque em Sincronizar agora."};
+        LinearLayout guide = box(null);
+        for (int n = 0; n < steps.length; n++) {
+            TextView num = ui.text("" + (n + 1), Ui.BODY, Ui.PRIMARY, true);
+            num.setGravity(Gravity.CENTER);
+            num.setBackground(ui.shape(Ui.alpha(Ui.PRIMARY, 0x22), 16, 0));
+            num.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
+            guide.addView(ui.item(num, steps[n], null, null, false));
+        }
         add("Abrir Pluggy Passport", () -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://passport.pluggy.ai"))); }
             catch (android.content.ActivityNotFoundException e) { toast("Nenhum navegador encontrado"); }
@@ -1415,6 +1489,15 @@ public class MainActivity extends Activity {
         boolean saved = !pluggy.optString("secret").isEmpty();
         EditText secret = field(saved ? "Client Secret (salvo; vazio mantém)" : "Client Secret", "", false);
         secret.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        secret.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_eye, 0);
+        boolean[] visible = {false};
+        secret.setOnTouchListener((v, e) -> {
+            if (e.getAction() != android.view.MotionEvent.ACTION_UP || e.getX() < secret.getWidth() - dp(52)) return false;
+            visible[0] = !visible[0];
+            secret.setInputType(InputType.TYPE_CLASS_TEXT | (visible[0] ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            secret.setCompoundDrawablesWithIntrinsicBounds(0, 0, visible[0] ? R.drawable.ic_eye_off : R.drawable.ic_eye, 0);
+            return true;
+        });
         add("Salvar credenciais", () -> {
             if (s(id).isEmpty() || (s(secret).isEmpty() && !saved)) throw new IllegalArgumentException("Cole o Client ID e o Client Secret");
             put(pluggy, "id", s(id));
@@ -1430,8 +1513,10 @@ public class MainActivity extends Activity {
             final int index = i;
             JSONObject it = items.optJSONObject(i);
             LinearLayout l = box(null);
-            l.addView(text(it.optString("nome") + " → " + bankName(it.optString("bank")), 18, Color.WHITE));
+            l.addView(ui.text(it.optString("nome") + " → " + bankName(it.optString("bank")), Ui.SECTION, Ui.TEXT, true));
             JSONObject b = find("banks", it.optString("bank"));
+            boolean failed = b != null && !b.optString("erro").isEmpty(), ok = b != null && b.has("sync");
+            l.addView(ui.pill(failed ? "Com erro" : ok ? "Sincronizado " + when(b.optLong("sync")) : "Aguardando", failed ? Ui.DANGER : ok ? Ui.OK : Ui.WARN));
             if (b != null) badge(l, b);
             l.addView(button("Remover conexão", 0xFF7F1D1D, () -> confirm("Remover? Os valores atuais ficam, como manuais.", () -> {
                 generation++;
@@ -1449,7 +1534,7 @@ public class MainActivity extends Activity {
         for (JSONObject b : list("banks")) options.add(b.optString("nome"));
         Picker target = select("Ligar a qual banco", options, 0);
         add("Adicionar conexão", () -> {
-            if (s(name).isEmpty()) throw new IllegalArgumentException("Informe o apelido");
+            if (s(name).isEmpty()) throw new FieldError(name, "Informe o apelido");
             if (!s(item).matches("[0-9a-fA-F-]{36}")) throw new IllegalArgumentException("itemId inválido (36 caracteres)");
             int pos = target.getSelectedItemPosition();
             String bankId = pos > 0 ? list("banks").get(pos - 1).optString("id") : Store.id();
@@ -2106,34 +2191,92 @@ public class MainActivity extends Activity {
 
     // ---------- ajustes e backup ----------
 
+    private LinearLayout setting(LinearLayout parent, int icon, String name, String caption) {
+        if (parent.getChildCount() > 0) divider(parent);
+        LinearLayout r = ui.item(ui.tile(icon, Ui.PRIMARY), name, caption, null, false);
+        parent.addView(r);
+        return r;
+    }
+
+    private void link(LinearLayout parent, int icon, String name, String caption, Runnable r) {
+        LinearLayout row = setting(parent, icon, name, caption);
+        row.addView(ui.icon(R.drawable.ic_arrow, Ui.MUTED, 18));
+        clickable(row, r);
+    }
+
+    private void toggle(LinearLayout parent, int icon, String name, String caption, String key, boolean fallback) {
+        JSONObject cfg = data.optJSONObject("cfg");
+        LinearLayout row = setting(parent, icon, name, caption);
+        Switch sw = new Switch(this);
+        sw.setChecked(cfg.optBoolean(key, fallback));
+        sw.setContentDescription(name);
+        sw.setMinimumHeight(dp(48));
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        sw.setThumbTintList(new android.content.res.ColorStateList(states, new int[]{Ui.PRIMARY, Ui.MUTED}));
+        sw.setTrackTintList(new android.content.res.ColorStateList(states, new int[]{Ui.alpha(Ui.PRIMARY, 0x88), Ui.LINE}));
+        sw.setOnCheckedChangeListener((b, on) -> { put(cfg, key, on); save(); haptic(); });
+        row.addView(sw);
+    }
+
+    private LinearLayout group(String name) {
+        section(name);
+        return box(null);
+    }
+
     private void settings() {
         title("Ajustes");
         JSONObject cfg = data.optJSONObject("cfg");
-        Switch lock = check("Pedir biometria/PIN ao abrir", cfg.optBoolean("lock", true));
+        LinearLayout security = group("Segurança");
+        toggle(security, R.drawable.ic_finger, "Biometria ao abrir", "Biometria ou PIN do celular", "lock", true);
+        toggle(security, R.drawable.ic_eye_off, "Ocultar valores ao abrir", "Saldos aparecem como ••••", "hideOpen", false);
         if (!getSystemService(KeyguardManager.class).isDeviceSecure())
-            line("Seu celular não tem bloqueio de tela, então a trava não funciona. Ative um PIN no Android.", BAD);
-        EditText min = field("Avisar quando o saldo ficar abaixo de", Core.plain(cfg.optLong("min")), true);
-        add("Salvar", () -> {
+            banner(R.drawable.ic_alert, "Seu celular não tem bloqueio de tela, então a trava não funciona. Ative um PIN no Android.", Ui.DANGER, null);
+
+        link(group("Open Finance"), R.drawable.ic_sync, "Open Finance", "Conexão automática pela Pluggy", () -> go(this::openFinance));
+
+        LinearLayout banks = group("Bancos");
+        link(banks, R.drawable.ic_bank, "Apps dos bancos", "Qual app abrir em cada banco", () -> go(this::bankApps));
+        EditText min = moneyField("Avisar quando o saldo ficar abaixo de", Core.plain(cfg.optLong("min")));
+        page.addView(button("Salvar aviso", CARD, R.drawable.ic_check, () -> {
             put(cfg, "min", zero(cents(min)));
-            put(cfg, "lock", lock.isChecked());
             save();
+            haptic();
             toast("Salvo");
-        });
-        add("Open Finance (Pluggy)", () -> go(this::openFinance));
-        add("Apps dos bancos", () -> go(this::bankApps));
-        section("Backup");
-        line("O arquivo JSON NÃO é criptografado e contém seus dados financeiros. Guarde em lugar seguro.", WARN);
-        add("Exportar backup", () -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_EXPORT));
-        add("Importar backup", () -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_IMPORT));
-        page.addView(button("Apagar todos os dados", 0xFF7F1D1D, () -> confirm("Apagar TUDO? Não dá para desfazer.", () ->
-                confirm("Tem certeza mesmo?", () -> {
+        }));
+
+        LinearLayout backup = group("Backup");
+        link(backup, R.drawable.ic_export, "Exportar backup", "Salva um arquivo JSON", () -> document(Intent.ACTION_CREATE_DOCUMENT, REQ_EXPORT));
+        link(backup, R.drawable.ic_import, "Importar backup", "Substitui os dados atuais", () -> document(Intent.ACTION_OPEN_DOCUMENT, REQ_IMPORT));
+        banner(R.drawable.ic_lock, "O arquivo de backup NÃO é criptografado e contém seus dados financeiros. Guarde em lugar seguro. Credenciais não vão nele.", Ui.WARN, null);
+
+        LinearLayout look = group("Aparência");
+        toggle(look, R.drawable.ic_nfc, "Vibração", "Toque curto nas ações", "haptic", true);
+        toggle(look, R.drawable.ic_palette, "Animações", "Desligue para reduzir movimento", "anim", true);
+
+        String version = "";
+        try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (PackageManager.NameNotFoundException ignored) { }
+        setting(group("Sobre"), R.drawable.ic_info, "Parcelaí Pessoal " + version, "Não move dinheiro. Sem anúncios nem rastreadores.");
+
+        section("Zona de perigo");
+        page.addView(button("Apagar todos os dados", 0xFF7F1D1D, R.drawable.ic_trash, () -> go(this::wipeScreen)));
+    }
+
+    private void wipeScreen() {
+        title("Apagar tudo");
+        banner(R.drawable.ic_alert, "Bancos, cartões, cofrinhos, histórico e credenciais serão apagados deste celular. Não dá para desfazer.", Ui.DANGER, null);
+        add("Manter meus dados", this::back);
+        Button wipe = button("Apagar todos os dados", 0xFF7F1D1D, R.drawable.ic_trash, () ->
+                confirm("Apagar TUDO? Tem certeza mesmo?", () -> {
                     generation++;
                     Store.deletePluggy(this);
                     pluggy = emptyPluggy();
                     try { data = Store.empty(); } catch (JSONException e) { throw new IllegalArgumentException(e.getMessage()); }
                     save();
                     tabTo(0);
-                }))));
+                }));
+        page.addView(wipe);
+        ((LinearLayout.LayoutParams) wipe.getLayoutParams()).topMargin = dp(48);
     }
 
     private void document(String action, int req) {
