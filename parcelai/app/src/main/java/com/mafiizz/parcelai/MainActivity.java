@@ -906,53 +906,250 @@ public class MainActivity extends Activity {
 
     // ---------- bancos, cartões e cofrinhos ----------
 
+    private void chip(LinearLayout row, int icon, String name, String description, Runnable r) {
+        Button b = button(name, CARD, icon, r);
+        b.setContentDescription(description);
+        b.setTextSize(14);
+        b.setPadding(dp(8), dp(6), dp(8), dp(6));
+        LinearLayout.LayoutParams lp = Ui.weight();
+        lp.setMargins(row.getChildCount() == 0 ? 0 : dp(8), dp(8), 0, 0);
+        row.addView(b, lp);
+    }
+
+    private void more(LinearLayout row, String description, Runnable r) {
+        ImageView m = ui.icon(R.drawable.ic_more, Ui.MUTED, 48);
+        m.setPadding(dp(12), dp(12), dp(12), dp(12));
+        m.setContentDescription(description);
+        m.setOnClickListener(v -> guard(r));
+        row.addView(m);
+    }
+
     private void banks() {
+        pullToSync();
         title("Bancos e cartões");
-        add("+ Banco", () -> go(() -> bankForm(null)));
-        add("+ Cartão", () -> go(() -> cardForm(null)));
-        add("+ Cofrinho", () -> go(() -> boxForm(null)));
+        LinearLayout add = ui.row();
+        chip(add, R.drawable.ic_plus, "Banco", "Adicionar banco", () -> go(() -> bankForm(null)));
+        chip(add, R.drawable.ic_plus, "Cartão", "Adicionar cartão", () -> go(() -> cardForm(null)));
+        chip(add, R.drawable.ic_plus, "Cofrinho", "Adicionar cofrinho", () -> go(() -> boxForm(null)));
+        page.addView(add);
+        if (list("banks").isEmpty()) empty(R.drawable.ic_bank, "Nenhum banco cadastrado.");
         for (JSONObject b : list("banks")) {
-            String id = b.optString("id");
-            LinearLayout l = box(b.optString("cor", "#9CA3AF"));
-            l.addView(text(b.optString("nome") + " · " + b.optString("tipo"), 19, Color.WHITE));
-            l.addView(text(balance(b), 18, Color.WHITE));
-            age(l, b);
-            badge(l, b);
-            if (data.optJSONObject("tx") != null && data.optJSONObject("tx").has(id))
-                l.addView(button("Ver extrato (30 dias)", 0xFF2A303B, () -> go(() -> statement(b))));
-            l.addView(button("Editar conta", 0xFF2A303B, () -> go(() -> bankForm(b))));
-            for (JSONObject c : list("cards")) {
-                if (!c.optString("bank").equals(id)) continue;
-                String flags = (c.optBoolean("wallet") ? " · na carteira" : "") + (c.optBoolean("padrao") ? " · padrão" : "");
-                l.addView(text("💳 " + c.optString("nome") + " " + c.optString("bandeira")
-                        + (c.optString("final").isEmpty() ? "" : " •••• " + c.optString("final")) + flags, 17, Color.WHITE));
-                if (credit(c)) {
-                    l.addView(text("Disponível " + brl(avail(c)) + " de " + brl(c.optLong("limite")) + "\nFatura " + brl(c.optLong("fatura"))
-                            + (c.optString("data").isEmpty() ? "" : " · vence " + LocalDate.parse(c.optString("data")).format(Core.BR)), 15, MUTED));
-                    bar(l, c.optLong("usado"), c.optLong("limite"));
-                    if (b.optBoolean("auto")) l.addView(text(manualFields(c), 14, MUTED));
-                    if (c.optLong("fatura") > 0) l.addView(button("Marcar fatura como paga", 0xFF2A303B, () ->
-                            confirm("Fatura de " + brl(c.optLong("fatura")) + " já foi paga? O limite será liberado.", () -> {
-                                put(c, "usado", Math.max(0, c.optLong("usado") - c.optLong("fatura")));
-                                put(c, "paga", c.optString("data"));
-                                put(c, "fatura", 0L);
-                                put(c, "data", null);
-                                save();
-                                render();
-                            })));
-                }
-                l.addView(button("Editar cartão", 0xFF2A303B, () -> go(() -> cardForm(c))));
-            }
-            for (JSONObject o : list("boxes")) {
-                if (!o.optString("bank").equals(id)) continue;
-                l.addView(text("🐷 " + o.optString("nome") + (o.optBoolean("fgc") ? " · com FGC" : " · SEM FGC")
-                        + (o.has("cdi") ? " · " + o.optInt("cdi") + "% do CDI" : ""), 17, Color.WHITE));
-                l.addView(text((o.has("valor") ? brl(o.optLong("valor")) : "valor não informado")
-                        + (o.optLong("meta") > 0 ? " de " + brl(o.optLong("meta")) : ""), 15, MUTED));
-                if (o.optLong("meta") > 0) bar(l, o.optLong("valor"), o.optLong("meta"));
-                l.addView(button("Editar cofrinho", 0xFF2A303B, () -> go(() -> boxForm(o))));
-            }
+            LinearLayout l = box(null);
+            bankHeader(l, b);
+            for (JSONObject c : list("cards")) if (c.optString("bank").equals(b.optString("id"))) { divider(l); cardBlock(l, b, c); }
+            for (JSONObject o : list("boxes")) if (o.optString("bank").equals(b.optString("id"))) { divider(l); boxBlock(l, o); }
+            clickable(l, () -> go(() -> bankDetail(b)));
+            if (syncing && b.optBoolean("auto")) Ui.pulse(l);
         }
+    }
+
+    private void bankHeader(LinearLayout l, JSONObject b) {
+        LinearLayout top = ui.row();
+        top.addView(ui.monogram(b.optString("nome"), b.optString("cor"), 48));
+        LinearLayout names = column();
+        names.setPadding(dp(12), 0, 0, 0);
+        names.addView(ui.text(b.optString("nome"), Ui.SECTION, Ui.TEXT, true));
+        names.addView(ui.text(b.optString("tipo"), Ui.CAPTION, Ui.MUTED, false));
+        top.addView(names, Ui.weight());
+        more(top, "Ações de " + b.optString("nome"), () -> menu(b.optString("nome"),
+                Arrays.asList("Ver extrato", "Atualizar saldo", "Editar", "Excluir"),
+                new int[]{R.drawable.ic_history, R.drawable.ic_sync, R.drawable.ic_edit, R.drawable.ic_trash},
+                Arrays.asList(() -> go(() -> bankDetail(b)), () -> quickBalance(b), () -> go(() -> bankForm(b)), () -> removeBank(b))));
+        l.addView(top);
+        TextView v = ui.text(b.has("saldo") ? Ui.money(balance(b)) : "Saldo não informado", b.has("saldo") ? 28 : Ui.BODY,
+                b.has("saldo") ? Ui.TEXT : Ui.MUTED, true);
+        v.setPadding(0, dp(10), 0, 0);
+        l.addView(v);
+        age(l, b);
+        badge(l, b);
+    }
+
+    private void removeBank(JSONObject b) {
+        confirm("Excluir o banco " + b.optString("nome") + ", seus cartões e cofrinhos?", () -> {
+            remove("cards", "bank", b.optString("id"));
+            remove("boxes", "bank", b.optString("id"));
+            remove("banks", "id", b.optString("id"));
+            save();
+            tabTo(1);
+        });
+    }
+
+    private void cardBlock(LinearLayout l, JSONObject b, JSONObject c) {
+        LinearLayout top = ui.row();
+        top.setPadding(0, dp(8), 0, 0);
+        top.addView(ui.icon(R.drawable.ic_card, Ui.MUTED, 22));
+        LinearLayout names = column();
+        names.setPadding(dp(10), 0, 0, 0);
+        names.addView(ui.text(c.optString("nome") + (c.optString("final").isEmpty() ? "" : " •••• " + c.optString("final")), Ui.BODY, Ui.TEXT, true));
+        String flags = c.optString("tipo") + (c.optString("bandeira").isEmpty() ? "" : " · " + c.optString("bandeira"))
+                + (c.optBoolean("wallet") ? " · na carteira" : "") + (c.optBoolean("padrao") ? " · padrão" : "");
+        names.addView(ui.text(flags, Ui.CAPTION, Ui.MUTED, false));
+        top.addView(names, Ui.weight());
+        List<String> labels = new ArrayList<>(Collections.singletonList("Editar"));
+        List<Runnable> actions = new ArrayList<>();
+        actions.add(() -> go(() -> cardForm(c)));
+        List<Integer> icons = new ArrayList<>(Collections.singletonList(R.drawable.ic_edit));
+        if (credit(c) && c.optLong("fatura") > 0) {
+            labels.add("Marcar fatura como paga");
+            actions.add(() -> payBill(c));
+            icons.add(R.drawable.ic_check);
+        }
+        labels.add("Excluir");
+        actions.add(() -> confirm("Excluir o cartão " + c.optString("nome") + "?", () -> {
+            remove("cards", "id", c.optString("id"));
+            save();
+            render();
+        }));
+        icons.add(R.drawable.ic_trash);
+        more(top, "Ações do cartão " + c.optString("nome"), () ->
+                menu(c.optString("nome"), labels, icons.stream().mapToInt(Integer::intValue).toArray(), actions));
+        l.addView(top);
+        if (!credit(c)) return;
+        long used = c.optLong("usado"), limit = c.optLong("limite");
+        int color = Ui.usageColor(used, limit);
+        l.addView(ui.progress(used, limit, color));
+        LinearLayout r = ui.row();
+        r.addView(ui.text("Disponível " + brl(avail(c)) + " de " + brl(limit), Ui.CAPTION, Ui.MUTED, false), Ui.weight());
+        r.addView(ui.text(limit > 0 ? used * 100 / limit + "% usado" : "sem limite", Ui.CAPTION, color, true));
+        l.addView(r);
+        l.addView(ui.text("Fatura " + brl(c.optLong("fatura"))
+                + (c.optString("data").isEmpty() ? c.optInt("venc") > 0 ? " · vence dia " + c.optInt("venc") : ""
+                : " · vence " + LocalDate.parse(c.optString("data")).format(Core.BR)), Ui.CAPTION, Ui.TEXT, false));
+        if (b.optBoolean("auto")) l.addView(ui.text(manualFields(c), 12, Ui.MUTED, false));
+    }
+
+    private void payBill(JSONObject c) {
+        confirm("Fatura de " + brl(c.optLong("fatura")) + " já foi paga? O limite será liberado.", () -> {
+            put(c, "usado", Math.max(0, c.optLong("usado") - c.optLong("fatura")));
+            put(c, "paga", c.optString("data"));
+            put(c, "fatura", 0L);
+            put(c, "data", null);
+            save();
+            render();
+        });
+    }
+
+    private void boxBlock(LinearLayout l, JSONObject o) {
+        LinearLayout top = ui.row();
+        top.setPadding(0, dp(8), 0, 0);
+        top.addView(ui.icon(R.drawable.ic_piggy, Ui.PRIMARY, 22));
+        LinearLayout names = column();
+        names.setPadding(dp(10), 0, 0, 0);
+        names.addView(ui.text(o.optString("nome"), Ui.BODY, Ui.TEXT, true));
+        names.addView(ui.text((o.optBoolean("fgc") ? "Com FGC" : "Sem FGC") + (o.has("cdi") ? " · " + o.optInt("cdi") + "% do CDI" : ""),
+                Ui.CAPTION, Ui.MUTED, false));
+        top.addView(names, Ui.weight());
+        more(top, "Ações do cofrinho " + o.optString("nome"), () -> menu(o.optString("nome"), Arrays.asList("Editar", "Excluir"),
+                new int[]{R.drawable.ic_edit, R.drawable.ic_trash},
+                Arrays.asList(() -> go(() -> boxForm(o)), () -> confirm("Excluir este cofrinho?", () -> {
+                    remove("boxes", "id", o.optString("id"));
+                    save();
+                    render();
+                }))));
+        l.addView(top);
+        l.addView(ui.text((o.has("valor") ? brl(o.optLong("valor")) : "Valor não informado")
+                + (o.optLong("meta") > 0 ? " de " + brl(o.optLong("meta")) : ""), Ui.BODY, Ui.TEXT, false));
+        if (o.optLong("meta") > 0) l.addView(ui.progress(o.optLong("valor"), o.optLong("meta"), Ui.PRIMARY));
+    }
+
+    private void bankDetail(JSONObject b) {
+        if (find("banks", b.optString("id")) == null) { title("Banco excluído"); return; }
+        title(b.optString("nome"));
+        LinearLayout head = box(null);
+        bankHeader(head, b);
+        head.addView(button("Atualizar saldo", CARD, R.drawable.ic_edit, () -> quickBalance(b)));
+        for (JSONObject c : list("cards")) if (c.optString("bank").equals(b.optString("id"))) cardBlock(box(null), b, c);
+        for (JSONObject o : list("boxes")) if (o.optString("bank").equals(b.optString("id"))) boxBlock(box(null), o);
+
+        section("Extrato");
+        JSONArray a = data.optJSONObject("tx") == null ? null : data.optJSONObject("tx").optJSONArray(b.optString("id"));
+        if (a == null || a.length() == 0) {
+            empty(R.drawable.ic_history, b.optBoolean("auto") ? "Nenhum lançamento nos últimos 30 dias."
+                    : "O extrato aparece em bancos conectados pelo Open Finance.");
+            return;
+        }
+        EditText search = input("Buscar no extrato");
+        search.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0);
+        search.setCompoundDrawablePadding(dp(10));
+        page.addView(search);
+        LinearLayout list = column();
+        int[] days = {30};
+        String[] query = {""};
+        Runnable fill = () -> statement(list, a, query[0], days[0]);
+        chips(Arrays.asList("7 dias", "15 dias", "30 dias"), 2, n -> { days[0] = n == 0 ? 7 : n == 1 ? 15 : 30; fill.run(); });
+        page.addView(list);
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int x, int y, int z) { }
+            public void onTextChanged(CharSequence s, int x, int y, int z) { }
+            public void afterTextChanged(android.text.Editable s) { query[0] = s.toString().toLowerCase(Locale.ROOT); fill.run(); }
+        });
+        fill.run();
+    }
+
+    /** Fichas selecionáveis, em linhas de três (sem rolagem lateral). */
+    private void chips(List<String> names, int selected, java.util.function.IntConsumer onPick) {
+        List<TextView> all = new ArrayList<>();
+        LinearLayout row = null;
+        for (int i = 0; i < names.size(); i++) {
+            final int n = i;
+            if (i % 3 == 0) { row = ui.row(); page.addView(row); }
+            TextView t = ui.text(names.get(i), Ui.CAPTION, Ui.TEXT, true);
+            t.setGravity(Gravity.CENTER);
+            t.setMinHeight(dp(48));
+            t.setPadding(dp(8), dp(8), dp(8), dp(8));
+            LinearLayout.LayoutParams lp = Ui.weight();
+            lp.setMargins(i % 3 == 0 ? 0 : dp(8), dp(8), 0, 0);
+            row.addView(t, lp);
+            all.add(t);
+            t.setOnClickListener(v -> {
+                haptic();
+                for (int k = 0; k < all.size(); k++) paintChip(all.get(k), k == n);
+                onPick.accept(n);
+            });
+            paintChip(t, i == selected);
+        }
+        while (row != null && names.size() > 3 && row.getChildCount() < 3) {
+            View gap = new View(this);
+            LinearLayout.LayoutParams lp = Ui.weight();
+            lp.leftMargin = dp(8);
+            row.addView(gap, lp);
+        }
+    }
+
+    private void paintChip(TextView t, boolean on) {
+        t.setSelected(on);
+        t.setTextColor(on ? Ui.PRIMARY : Ui.MUTED);
+        t.setBackground(ui.ripple(ui.shape(on ? Ui.alpha(Ui.PRIMARY, 0x22) : Ui.SURFACE, 24, on ? Ui.PRIMARY : Ui.LINE), 24));
+    }
+
+    private String dayName(LocalDate d) {
+        if (d.equals(LocalDate.now())) return "Hoje";
+        if (d.equals(LocalDate.now().minusDays(1))) return "Ontem";
+        return d.format(java.time.format.DateTimeFormatter.ofPattern("d 'de' MMMM", new Locale("pt", "BR")));
+    }
+
+    private void statement(LinearLayout list, JSONArray a, String query, int days) {
+        list.removeAllViews();
+        String min = LocalDate.now().minusDays(days).toString(), last = "";
+        LinearLayout group = null;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject t = a.optJSONObject(i);
+            String date = t.optString("data");
+            if (date.compareTo(min) < 0 || !t.optString("desc").toLowerCase(Locale.ROOT).contains(query)) continue;
+            if (!date.equals(last)) {
+                last = date;
+                TextView d = ui.text(dayName(LocalDate.parse(date)), Ui.CAPTION, Ui.MUTED, true);
+                d.setPadding(dp(2), dp(14), 0, 0);
+                list.addView(d);
+                group = card(list, Ui.SURFACE, Ui.LINE);
+            }
+            boolean in = t.optBoolean("entrada");
+            LinearLayout row = ui.item(ui.tile(in ? R.drawable.ic_up : R.drawable.ic_down, in ? Ui.OK : Ui.DANGER),
+                    t.optString("desc"), t.optBoolean("cartao") ? "Cartão" : "Conta",
+                    (in ? "+ " : "- ") + cash(t.optLong("valor"), t.optString("moeda", "BRL")), false);
+            group.addView(row);
+        }
+        if (list.getChildCount() == 0) list.addView(ui.text("Nada encontrado nesse período.", Ui.BODY, Ui.MUTED, false));
     }
 
     private void bankForm(JSONObject old) {
@@ -1106,12 +1303,14 @@ public class MainActivity extends Activity {
 
     private void badge(LinearLayout l, JSONObject b) {
         boolean auto = b.optBoolean("auto");
-        l.addView(text(auto ? "● Automático (Pluggy)" : "○ Manual", 14, auto ? 0xFF34D399 : MUTED));
+        TextView p = ui.pill(auto ? "Automático (Pluggy)" : "Manual", auto ? Ui.OK : Ui.MUTED);
+        l.addView(p);
+        ((LinearLayout.LayoutParams) p.getLayoutParams()).topMargin = dp(6);
         if (!b.optString("pluggy").isEmpty()) {
-            try { l.addView(text("Banco lido pela Pluggy " + when(Instant.parse(b.optString("pluggy")).toEpochMilli()), 13, MUTED)); }
+            try { l.addView(ui.text("Banco lido pela Pluggy " + when(Instant.parse(b.optString("pluggy")).toEpochMilli()), 12, Ui.MUTED, false)); }
             catch (java.time.format.DateTimeParseException ignored) { }
         }
-        if (!b.optString("erro").isEmpty()) l.addView(text("⚠ " + b.optString("erro"), 15, BAD));
+        if (!b.optString("erro").isEmpty()) l.addView(text(b.optString("erro"), Ui.CAPTION, Ui.DANGER));
     }
 
     private static String manualFields(JSONObject c) {
@@ -1121,19 +1320,6 @@ public class MainActivity extends Activity {
         if (!auto.contains("\"usado\"")) m.add("limite usado");
         if (!auto.contains("\"fatura\"")) m.add("fatura");
         return m.isEmpty() ? "Limite e fatura automáticos" : "Manual: " + String.join(", ", m);
-    }
-
-    private void statement(JSONObject b) {
-        title("Extrato · " + b.optString("nome"));
-        JSONArray a = data.optJSONObject("tx") == null ? null : data.optJSONObject("tx").optJSONArray(b.optString("id"));
-        if (a == null || a.length() == 0) line("Nenhum lançamento nos últimos 30 dias.", MUTED);
-        for (int i = 0; a != null && i < a.length(); i++) {
-            JSONObject t = a.optJSONObject(i);
-            LinearLayout l = box(null);
-            l.addView(text((t.optBoolean("entrada") ? "+ " : "- ") + Core.money(t.optLong("valor"), t.optString("moeda")), 18, Color.WHITE));
-            l.addView(text(LocalDate.parse(t.optString("data")).format(Core.BR) + (t.optBoolean("cartao") ? " · cartão" : "")
-                    + "\n" + t.optString("desc"), 15, MUTED));
-        }
     }
 
     private static JSONObject emptyPluggy() {
