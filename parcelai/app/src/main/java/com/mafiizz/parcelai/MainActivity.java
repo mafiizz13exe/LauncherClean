@@ -52,7 +52,10 @@ public class MainActivity extends Activity {
     private int generation; // muda quando dados ou credenciais são apagados/trocados
     private final List<Runnable> stack = new ArrayList<>();
     private LinearLayout page, nav;
-    private ScrollView scroll;
+    private Ui.PullScroll scroll;
+    private int currentTab;
+    private long shownTotal = Long.MIN_VALUE;
+    private final LinearLayout[] tabViews = new LinearLayout[4];
     private View lockView;
     private boolean unlocked, prompting;
     private long leftAt;
@@ -82,38 +85,92 @@ public class MainActivity extends Activity {
             return;
         }
         LinearLayout root = column();
-        scroll = new ScrollView(this);
+        ImageView spinner = ui.icon(R.drawable.ic_sync, Ui.PRIMARY, 32);
+        spinner.setAlpha(0f);
+        scroll = new Ui.PullScroll(this, spinner);
+        scroll.setFillViewport(true);
         page = column();
-        page.setPadding(dp(16), dp(16), dp(16), dp(32));
+        page.setPadding(dp(18), dp(14), dp(18), dp(32));
         scroll.addView(page);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        nav = new LinearLayout(this);
+        FrameLayout body = new FrameLayout(this);
+        body.addView(scroll);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        sp.topMargin = dp(8);
+        body.addView(spinner, sp);
+        root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        nav = ui.row();
+        nav.setBackgroundColor(Ui.SURFACE);
+        nav.setPadding(dp(8), dp(6), dp(8), dp(6));
         String[] tabs = {"Início", "Bancos", "Histórico", "Ajustes"};
-        Runnable[] pages = {this::home, this::banks, this::history, this::settings};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_bank, R.drawable.ic_history, R.drawable.ic_settings};
         for (int i = 0; i < tabs.length; i++) {
-            final Runnable r = pages[i];
-            Button t = button(tabs[i], CARD, () -> { stack.clear(); go(r); });
-            t.setTextSize(14);
-            nav.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+            final int n = i;
+            LinearLayout t = column();
+            t.setGravity(Gravity.CENTER);
+            t.setMinimumHeight(dp(56));
+            t.setContentDescription("aba " + tabs[i]);
+            t.addView(ui.icon(icons[i], Ui.MUTED, 22));
+            TextView label = ui.text(tabs[i], 12, Ui.MUTED, true);
+            label.setGravity(Gravity.CENTER);
+            t.addView(label);
+            t.setOnClickListener(v -> { haptic(); tabTo(n); });
+            Ui.pressable(t);
+            tabViews[i] = t;
+            nav.addView(t, Ui.weight());
         }
         root.addView(nav);
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(BG);
+        frame.setBackgroundColor(Ui.BG);
         frame.addView(root);
         LinearLayout lock = column();
-        lock.setBackgroundColor(BG);
+        lock.setBackgroundColor(Ui.BG);
         lock.setGravity(Gravity.CENTER);
         lock.setPadding(dp(32), 0, dp(32), 0);
         lock.setClickable(true);
-        lock.addView(text("Parcelaí Pessoal", 28, Color.WHITE));
-        lock.addView(button("Desbloquear", ACCENT, this::unlock));
+        lock.addView(ui.icon(R.drawable.ic_lock, Ui.PRIMARY, 48));
+        TextView name = ui.text("Parcelaí Pessoal", Ui.TITLE, Ui.TEXT, true);
+        name.setPadding(0, dp(12), 0, dp(20));
+        lock.addView(name);
+        lock.addView(button("Desbloquear", ACCENT, R.drawable.ic_finger, this::unlock));
         lockView = lock;
         frame.addView(lock);
+        if (b == null) splash(frame);
         setContentView(frame);
-        go(this::home);
+        if (data.optJSONObject("cfg").optBoolean("hideOpen")) put(data.optJSONObject("cfg"), "hide", true);
+        tabTo(0);
         Reminder.schedule(this);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 9);
+    }
+
+    /** Abertura curta por cima da tela; não atrasa o carregamento. */
+    private void splash(FrameLayout frame) {
+        if (!anim()) return;
+        LinearLayout l = column();
+        l.setBackgroundColor(Ui.BG);
+        l.setGravity(Gravity.CENTER);
+        l.addView(ui.icon(R.drawable.ic_p, Color.WHITE, 140));
+        // o vetor usa duas cores próprias
+        ((ImageView) l.getChildAt(0)).setImageTintList(null);
+        TextView t = ui.text("Parcelaí", 28, Ui.TEXT, true);
+        t.setGravity(Gravity.CENTER);
+        l.addView(t);
+        frame.addView(l);
+        l.animate().alpha(0f).setStartDelay(550).setDuration(300).withEndAction(() -> frame.removeView(l)).start();
+    }
+
+    private void tabTo(int n) {
+        currentTab = n;
+        for (int i = 0; i < tabViews.length; i++) {
+            boolean on = i == n;
+            tabViews[i].setBackground(on ? ui.shape(Ui.alpha(Ui.PRIMARY, 0x22), Ui.RADIUS_SMALL, 0) : null);
+            tabViews[i].setSelected(on);
+            ((ImageView) tabViews[i].getChildAt(0)).setImageTintList(android.content.res.ColorStateList.valueOf(on ? Ui.PRIMARY : Ui.MUTED));
+            ((TextView) tabViews[i].getChildAt(1)).setTextColor(on ? Ui.PRIMARY : Ui.MUTED);
+        }
+        Runnable[] pages = {this::home, this::banks, this::history, this::settings};
+        stack.clear();
+        go(pages[n]);
     }
 
     @Override protected void onResume() {
@@ -163,7 +220,7 @@ public class MainActivity extends Activity {
 
     @Override @SuppressWarnings("deprecation") public void onBackPressed() {
         if (lockView != null && lockView.getVisibility() == View.VISIBLE) { moveTaskToBack(true); return; }
-        if (stack.size() > 1) { stack.remove(stack.size() - 1); render(); } else super.onBackPressed();
+        if (stack.size() > 1) back(); else if (currentTab != 0) tabTo(0); else super.onBackPressed();
     }
 
     // ---------- componentes ----------
@@ -484,13 +541,30 @@ public class MainActivity extends Activity {
         ask(msg, null, new String[]{"Sim", "Não"}, new Runnable[]{yes, null}, danger);
     }
 
-    private void go(Runnable r) { stack.add(r); render(); }
-    private void back() { if (stack.size() > 1) stack.remove(stack.size() - 1); render(); }
+    private void go(Runnable r) { stack.add(r); render(); scroll.scrollTo(0, 0); enter(1); }
+    private void back() {
+        if (stack.size() > 1) stack.remove(stack.size() - 1);
+        render();
+        scroll.scrollTo(0, 0);
+        enter(-1);
+    }
+
+    private void enter(int direction) {
+        page.animate().cancel();
+        page.setAlpha(1f);
+        page.setTranslationX(0);
+        if (!anim()) return;
+        page.setAlpha(0f);
+        page.setTranslationX(direction * dp(36));
+        page.animate().alpha(1f).translationX(0).setDuration(220).start();
+    }
+
     private void render() {
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        scroll.onPull = null;
+        errors.clear();
         page.removeAllViews();
         stack.get(stack.size() - 1).run();
-        scroll.scrollTo(0, 0);
     }
     private void save() { Store.save(this, data); }
     private void saveBack() { save(); back(); }
@@ -547,78 +621,287 @@ public class MainActivity extends Activity {
 
     // ---------- início ----------
 
+    private void pullToSync() {
+        scroll.onPull = () -> {
+            haptic();
+            if (configured()) sync();
+            else toast("Open Finance não configurado (Ajustes).");
+        };
+    }
+
+    private void newPix() {
+        draftDest = draftValue = draftName = draftCity = draftDesc = "";
+        draftType = 0;
+        go(this::pix);
+    }
+
     private void home() {
-        title("Parcelaí Pessoal");
-        long accounts = 0, boxes = 0, bills = 0, limit = 0;
-        List<String> foreign = new ArrayList<>(), alerts = new ArrayList<>();
-        long min = data.optJSONObject("cfg").optLong("min");
+        pullToSync();
+        long accounts = 0, boxes = 0, bills = 0, limit = 0, nextValue = 0;
+        LocalDate nextDue = null;
+        List<String> foreign = new ArrayList<>();
         for (JSONObject b : list("banks")) {
             if (!b.has("saldo")) continue;
-            if (b.optString("moeda", "BRL").equals("BRL")) {
-                accounts += b.optLong("saldo");
-                if (b.optLong("saldo") < min) alerts.add("Saldo baixo em " + b.optString("nome") + ": " + balance(b));
-            } else foreign.add(b.optString("nome") + ": " + balance(b));
+            if (b.optString("moeda", "BRL").equals("BRL")) accounts += b.optLong("saldo");
+            else foreign.add(b.optString("nome") + ": " + balance(b));
         }
         for (JSONObject o : list("boxes")) boxes += o.optLong("valor");
         for (JSONObject c : list("cards")) {
             if (!credit(c)) continue;
             limit += avail(c);
-            String name = c.optString("nome");
-            if (c.optLong("limite") > 0 && c.optLong("usado") * 100 > c.optLong("limite") * 80) alerts.add(name + ": mais de 80% do limite usado");
-            if (c.optLong("fatura") <= 0 || c.optString("data").isEmpty()) { bills += c.optLong("fatura"); continue; }
+            if (c.optLong("fatura") <= 0) continue;
+            if (c.optString("data").isEmpty()) { bills += c.optLong("fatura"); continue; }
             LocalDate due = LocalDate.parse(c.optString("data"));
             if (YearMonth.from(due).compareTo(YearMonth.now()) <= 0) bills += c.optLong("fatura");
-            long days = ChronoUnit.DAYS.between(LocalDate.now(), due);
-            if (days < 0) alerts.add("Fatura VENCIDA: " + name + " (" + brl(c.optLong("fatura")) + ")");
-            else if (days <= 7) alerts.add("Fatura " + name + (days == 0 ? " vence hoje" : " vence em " + days + " dia(s)") + ": " + brl(c.optLong("fatura")));
+            if (!due.isBefore(LocalDate.now()) && (nextDue == null || due.isBefore(nextDue))) { nextDue = due; nextValue = c.optLong("fatura"); }
         }
-        LinearLayout t = box(null);
-        String[][] totals = {{"Total em contas", brl(accounts)}, {"Total em cofrinhos", brl(boxes)},
-                {"Faturas do mês", brl(bills)}, {"Limite disponível", brl(limit)}};
-        for (String[] x : totals) { t.addView(text(x[0], 15, MUTED)); t.addView(text(x[1], 26, Color.WHITE)); }
-        for (String f : foreign) t.addView(text(f, 15, MUTED));
-        for (String a : alerts) line("⚠ " + a, a.contains("VENCIDA") ? BAD : WARN);
-        add(syncing ? "Sincronizando…" : "Sincronizar agora", () -> {
-            if (configured()) sync();
+
+        LinearLayout head = ui.row();
+        ImageView logo = ui.icon(R.drawable.ic_p, Color.WHITE, 48);
+        logo.setImageTintList(null);
+        logo.setBackground(ui.shape(0xFF0B3B33, Ui.RADIUS_SMALL, 0));
+        logo.setContentDescription("Parcelaí");
+        head.addView(logo);
+        LinearLayout hello = column();
+        hello.setPadding(dp(12), 0, 0, 0);
+        int hour = java.time.LocalTime.now().getHour();
+        hello.addView(ui.text(hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite", 20, Ui.TEXT, true));
+        hello.addView(ui.text(LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", new Locale("pt", "BR"))),
+                Ui.CAPTION, Ui.MUTED, false));
+        head.addView(hello, Ui.weight());
+        ImageView eye = ui.icon(hidden() ? R.drawable.ic_eye_off : R.drawable.ic_eye, Ui.TEXT, 48);
+        eye.setPadding(dp(12), dp(12), dp(12), dp(12));
+        eye.setContentDescription("Mostrar ou ocultar valores");
+        eye.setOnClickListener(v -> { haptic(); put(data.optJSONObject("cfg"), "hide", !hidden()); save(); render(); });
+        head.addView(eye);
+        page.addView(head);
+
+        LinearLayout hero = card(page, Ui.SURFACE, 0);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xFF0E5A48, 0xFF0F2A2C});
+        g.setCornerRadius(dp(22));
+        g.setStroke(dp(1), 0x3334D399);
+        hero.setBackground(g);
+        hero.setPadding(dp(20), dp(18), dp(20), dp(18));
+        hero.addView(ui.text("Patrimônio", Ui.CAPTION, 0xCCFFFFFF, true));
+        TextView total = ui.text("", Ui.VALUE, Color.WHITE, true);
+        hero.addView(total);
+        countTo(total, accounts + boxes);
+        LinearLayout split = ui.row();
+        split.setPadding(0, dp(12), 0, 0);
+        stat(split, "Total em contas", brl(accounts));
+        stat(split, "Total em cofrinhos", brl(boxes));
+        hero.addView(split);
+        long spent = monthSpent(), received = monthReceived();
+        if (spent > 0 || received > 0) {
+            TextView m = ui.text("Este mês: gasto " + brl(spent) + (received > 0 ? " · recebido " + brl(received) : ""), Ui.CAPTION, 0xCCFFFFFF, false);
+            m.setPadding(0, dp(10), 0, 0);
+            hero.addView(m);
+        }
+        for (String f : foreign) hero.addView(ui.text(f, Ui.CAPTION, 0xCCFFFFFF, false));
+
+        LinearLayout r1 = ui.row(), r2 = ui.row();
+        mini(r1, R.drawable.ic_card, "Faturas do mês", brl(bills));
+        mini(r1, R.drawable.ic_check, "Limite disponível", brl(limit));
+        mini(r2, R.drawable.ic_calendar, "Próximo vencimento", nextDue == null ? "Nenhum"
+                : nextDue.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM")) + " · " + brl(nextValue));
+        mini(r2, R.drawable.ic_bank, "Saldo livre estimado", brl(accounts - bills));
+        page.addView(r1);
+        page.addView(r2);
+
+        alerts();
+
+        section("Ações rápidas");
+        LinearLayout a = ui.row(), b2 = ui.row();
+        quick(a, R.drawable.ic_pix, "Novo Pix", this::newPix);
+        quick(a, R.drawable.ic_qr, "Ler QR Code", () -> { newPix(); startScan(); });
+        quick(a, R.drawable.ic_sync, syncing ? "Sincronizando" : "Sincronizar", () -> {
+            if (configured()) { haptic(); sync(); }
             else go(this::openFinance);
         });
-        add("Novo Pix", () -> {
-            draftDest = draftValue = draftName = draftCity = draftDesc = "";
-            draftType = 0;
-            go(this::pix);
-        });
-        add("Pagar por aproximação", () -> go(this::tap));
-        add("Adicionar banco/cartão", () -> { stack.clear(); go(this::banks); });
-        section("Saldos");
+        quick(b2, R.drawable.ic_nfc, "Aproximação", () -> go(this::tap));
+        quick(b2, R.drawable.ic_plus, "Adicionar banco", () -> tabTo(1));
+        quick(b2, R.drawable.ic_backup, "Backup", () -> tabTo(3));
+        page.addView(a);
+        page.addView(b2);
+
+        section("Seus bancos");
+        LinearLayout banks = card(page, Ui.SURFACE, Ui.LINE);
+        int i = 0;
         for (JSONObject b : list("banks")) {
-            LinearLayout l = box(b.optString("cor", "#9CA3AF"));
-            l.addView(text(b.optString("nome"), 18, Color.WHITE));
-            l.addView(text(balance(b), 22, Color.WHITE));
-            age(l, b);
-            badge(l, b);
-            l.setOnClickListener(v -> quickBalance(b));
+            if (i++ > 0) divider(banks);
+            String caption = (b.optBoolean("auto") ? "Automático" : "Manual")
+                    + (b.has("quando") ? " · " + when(b.optLong("quando")) : "");
+            LinearLayout row = ui.item(ui.monogram(b.optString("nome"), b.optString("cor"), 44), b.optString("nome"), caption,
+                    Ui.money(b.has("saldo") ? balance(b) : "—"), true);
+            clickable(row, () -> go(() -> bankDetail(b)));
+            banks.addView(row);
+            if (syncing && b.optBoolean("auto")) Ui.pulse(row);
         }
-        line("Toque numa conta para atualizar o saldo.", MUTED);
+        if (i == 0) banks.addView(ui.text("Nenhum banco cadastrado.", Ui.BODY, Ui.MUTED, false));
+
+        section("Distribuição");
+        chart();
+    }
+
+    private void stat(LinearLayout parent, String name, String value) {
+        LinearLayout l = column();
+        l.addView(ui.text(name, 12, 0xB3FFFFFF, false));
+        l.addView(ui.text(Ui.money(value), Ui.BODY + 2, Color.WHITE, true));
+        parent.addView(l, Ui.weight());
+    }
+
+    private void mini(LinearLayout row, int icon, String name, String value) {
+        LinearLayout l = column();
+        l.setBackground(ui.shape(Ui.SURFACE, Ui.RADIUS, Ui.LINE));
+        l.setPadding(dp(14), dp(12), dp(14), dp(12));
+        l.addView(ui.icon(icon, Ui.PRIMARY, 20));
+        TextView n = ui.text(name, 12, Ui.MUTED, false);
+        n.setPadding(0, dp(8), 0, 0);
+        l.addView(n);
+        l.addView(ui.text(Ui.money(value), Ui.BODY, Ui.TEXT, true));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
+        lp.setMargins(row.getChildCount() == 0 ? 0 : dp(5), dp(10), row.getChildCount() == 0 ? dp(5) : 0, 0);
+        row.addView(l, lp);
+    }
+
+    private void quick(LinearLayout row, int icon, String name, Runnable r) {
+        LinearLayout l = column();
+        l.setGravity(Gravity.CENTER_HORIZONTAL);
+        l.setPadding(dp(4), dp(10), dp(4), dp(8));
+        ImageView i = ui.tile(icon, Ui.PRIMARY);
+        l.addView(i);
+        if (syncing && icon == R.drawable.ic_sync && anim()) {
+            android.view.animation.RotateAnimation spin = new android.view.animation.RotateAnimation(0, 360, 1, 0.5f, 1, 0.5f);
+            spin.setDuration(900);
+            spin.setRepeatCount(android.view.animation.Animation.INFINITE);
+            spin.setInterpolator(new android.view.animation.LinearInterpolator());
+            i.startAnimation(spin);
+        }
+        TextView t = ui.text(name, 12, Ui.TEXT, false);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(6), 0, 0);
+        l.addView(t);
+        clickable(l, r);
+        row.addView(l, Ui.weight());
+    }
+
+    private void divider(LinearLayout parent) {
+        View v = new View(this);
+        v.setBackgroundColor(Ui.LINE);
+        parent.addView(v, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+    }
+
+    private void countTo(TextView t, long value) {
+        long from = shownTotal;
+        shownTotal = value;
+        t.setText(Ui.money(brl(value)));
+        if (hidden() || !anim() || from == Long.MIN_VALUE || from == value) return;
+        android.animation.ValueAnimator a = android.animation.ValueAnimator.ofFloat(0, 1);
+        a.setDuration(600);
+        a.addUpdateListener(x -> t.setText(Ui.money(brl(from + Math.round((value - from) * (double) (float) x.getAnimatedValue())))));
+        a.start();
+    }
+
+    private void alerts() {
+        long min = data.optJSONObject("cfg").optLong("min");
+        for (JSONObject b : list("banks"))
+            if (b.has("saldo") && b.optString("moeda", "BRL").equals("BRL") && b.optLong("saldo") < min)
+                banner(R.drawable.ic_alert, "Saldo baixo em " + b.optString("nome") + ": " + balance(b), Ui.WARN, () -> go(() -> bankDetail(b)));
+        for (JSONObject c : list("cards")) {
+            if (!credit(c)) continue;
+            String name = c.optString("nome");
+            JSONObject b = find("banks", c.optString("bank"));
+            Runnable open = b == null ? null : () -> go(() -> bankDetail(b));
+            if (c.optLong("limite") > 0 && c.optLong("usado") * 100 > c.optLong("limite") * 80)
+                banner(R.drawable.ic_card, name + ": mais de 80% do limite usado", Ui.WARN, open);
+            if (c.optLong("fatura") <= 0 || c.optString("data").isEmpty()) continue;
+            long days = ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(c.optString("data")));
+            if (days < 0) banner(R.drawable.ic_alert, "Fatura vencida: " + name + " (" + brl(c.optLong("fatura")) + ")", Ui.DANGER, open);
+            else if (days <= 7) banner(R.drawable.ic_calendar, "Fatura " + name + (days == 0 ? " vence hoje" : " vence em " + days + " dia(s)")
+                    + ": " + brl(c.optLong("fatura")), Ui.WARN, open);
+        }
+    }
+
+    private static String thisMonth() { return YearMonth.now().format(java.time.format.DateTimeFormatter.ofPattern("MM/yyyy")); }
+
+    private long monthSpent() {
+        long sum = 0;
+        for (JSONObject h : list("history")) if (h.optBoolean("aplicado") && month(h).equals(thisMonth())) sum += h.optLong("total");
+        return sum;
+    }
+
+    /** Entradas em conta no extrato automático deste mês. */
+    private long monthReceived() {
+        long sum = 0;
+        JSONObject tx = data.optJSONObject("tx");
+        String prefix = YearMonth.now().toString();
+        for (JSONObject b : list("banks")) {
+            JSONArray a = tx == null ? null : tx.optJSONArray(b.optString("id"));
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject t = a.optJSONObject(i);
+                if (t.optBoolean("entrada") && !t.optBoolean("cartao") && t.optString("moeda", "BRL").equals("BRL")
+                        && t.optString("data").startsWith(prefix)) sum += t.optLong("valor");
+            }
+        }
+        return sum;
+    }
+
+    private static int bankColor(JSONObject b, int index) {
+        String n = b.optString("nome").toLowerCase(Locale.ROOT);
+        if (n.contains("c6")) return 0xFFE5C887;
+        if (n.contains("neon")) return 0xFF00D3E6;
+        if (n.contains("picpay")) return 0xFF11C76F;
+        if (n.contains("mercado")) return 0xFFFFE14D;
+        if (n.contains("revolut")) return 0xFF7C7CF0;
+        int[] extra = {0xFFF97316, 0xFFEC4899, 0xFF38BDF8, 0xFFA3E635};
+        return extra[index % extra.length];
+    }
+
+    private void chart() {
+        List<Long> values = new ArrayList<>();
+        List<Integer> colors = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        int i = 0;
+        for (JSONObject b : list("banks")) {
+            if (b.optString("moeda", "BRL").equals("BRL") && b.optLong("saldo") > 0) {
+                values.add(b.optLong("saldo"));
+                colors.add(bankColor(b, i));
+                names.add(b.optString("nome"));
+            }
+            i++;
+        }
+        if (values.size() < 2) {
+            empty(R.drawable.ic_info, "O gráfico aparece quando houver saldo em pelo menos dois bancos.");
+            return;
+        }
+        long total = 0;
+        for (long v : values) total += v;
+        LinearLayout l = card(page, Ui.SURFACE, Ui.LINE);
+        l.addView(ui.donut(values, colors));
+        for (int k = 0; k < values.size(); k++) {
+            TextView t = ui.text("●  " + names.get(k) + " · " + (hidden() ? "••" : values.get(k) * 100 / total + "%"), Ui.CAPTION, colors.get(k), false);
+            t.setPadding(0, dp(4), 0, 0);
+            l.addView(t);
+        }
     }
 
     private void age(LinearLayout l, JSONObject b) {
         if (!b.has("quando")) return;
         long days = (System.currentTimeMillis() - b.optLong("quando")) / 86_400_000L;
-        l.addView(text("Atualizado " + when(b.optLong("quando")) + (days >= 3 ? " (há " + days + " dias)" : ""), 14, days >= 3 ? WARN : MUTED));
+        l.addView(text("Atualizado " + when(b.optLong("quando")) + (days >= 3 ? " (há " + days + " dias)" : ""), Ui.CAPTION, days >= 3 ? WARN : MUTED));
     }
 
     private void quickBalance(JSONObject b) {
-        EditText e = new EditText(this);
-        e.setInputType(InputType.TYPE_CLASS_PHONE);
+        EditText e = input("Saldo");
+        mask(e);
         e.setText(input(b, "saldo"));
-        new AlertDialog.Builder(this).setTitle("Saldo de " + b.optString("nome")).setView(e)
-                .setPositiveButton("Salvar", (d, w) -> guard(() -> {
-                    Long v = Core.parseMoney(s(e));
-                    put(b, "saldo", v);
-                    put(b, "quando", v == null ? null : System.currentTimeMillis());
-                    save();
-                    render();
-                })).setNegativeButton("Cancelar", null).show();
+        ask("Saldo de " + b.optString("nome"), e, new String[]{"Salvar", "Cancelar"}, new Runnable[]{() -> guard(() -> {
+            Long v = Core.parseMoney(s(e));
+            put(b, "saldo", v);
+            put(b, "quando", v == null ? null : System.currentTimeMillis());
+            save();
+            render();
+        }), null}, false);
     }
 
     // ---------- bancos, cartões e cofrinhos ----------
@@ -1003,8 +1286,7 @@ public class MainActivity extends Activity {
         add("Sincronizar agora", () -> {
             if (!configured()) throw new IllegalArgumentException("Salve as credenciais e adicione um banco");
             sync();
-            stack.clear();
-            go(this::home);
+            tabTo(0);
         });
         page.addView(button("Apagar credenciais da Pluggy", 0xFF7F1D1D, () ->
                 confirm("Apagar Client ID, Secret e conexões deste aparelho? Os valores ficam, como manuais.", () -> {
@@ -1194,8 +1476,7 @@ public class MainActivity extends Activity {
                 toast("Código Pix copiado. Cole em Pix copia e cola no app do banco");
                 pendingId = h.optString("id");
                 wentToBank = false;
-                stack.clear();
-                go(this::home);
+                tabTo(0);
                 go(this::history);
                 open(appOf(bank), bankName);
             });
@@ -1310,8 +1591,7 @@ public class MainActivity extends Activity {
                 apply(h, 1);
                 save();
                 toast("Compra registrada. Desfaça no Histórico se precisar.");
-                stack.clear();
-                go(this::home);
+                tabTo(0);
                 go(this::history);
             }));
         }
@@ -1439,8 +1719,7 @@ public class MainActivity extends Activity {
                     pluggy = emptyPluggy();
                     try { data = Store.empty(); } catch (JSONException e) { throw new IllegalArgumentException(e.getMessage()); }
                     save();
-                    stack.clear();
-                    go(this::home);
+                    tabTo(0);
                 }))));
     }
 
@@ -1496,8 +1775,7 @@ public class MainActivity extends Activity {
                     generation++;
                     data = d;
                     save();
-                    stack.clear();
-                    go(this::home);
+                    tabTo(0);
                 });
             }
         } catch (Exception e) {
