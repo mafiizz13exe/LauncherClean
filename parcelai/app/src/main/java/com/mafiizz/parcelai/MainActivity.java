@@ -764,6 +764,7 @@ public class MainActivity extends Activity {
         l.addView(ui.text(Ui.money(value), Ui.BODY, Ui.TEXT, true));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
         lp.setMargins(row.getChildCount() == 0 ? 0 : dp(5), dp(10), row.getChildCount() == 0 ? dp(5) : 0, 0);
+        row.setGravity(Gravity.TOP); // centralizar somaria a margem e cortaria a borda
         row.addView(l, lp);
     }
 
@@ -919,6 +920,7 @@ public class MainActivity extends Activity {
         b.setPadding(dp(8), dp(6), dp(8), dp(6));
         LinearLayout.LayoutParams lp = Ui.weight();
         lp.setMargins(row.getChildCount() == 0 ? 0 : dp(8), dp(8), 0, 0);
+        row.setGravity(Gravity.TOP);
         row.addView(b, lp);
     }
 
@@ -1105,6 +1107,7 @@ public class MainActivity extends Activity {
             t.setPadding(dp(8), dp(8), dp(8), dp(8));
             LinearLayout.LayoutParams lp = Ui.weight();
             lp.setMargins(i % 3 == 0 ? 0 : dp(8), dp(8), 0, 0);
+            row.setGravity(Gravity.TOP);
             row.addView(t, lp);
             all.add(t);
             t.setOnClickListener(v -> {
