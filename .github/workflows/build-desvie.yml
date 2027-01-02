@@ -1,0 +1,31 @@
+name: Build Desvie com a Cabeça
+on:
+  push:
+    branches: [main]
+    paths: ['desvie-com-a-cabeca/**', '.github/workflows/build-desvie.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.9 }
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: desvie-debug-keystore }
+      - working-directory: desvie-com-a-cabeca
+        run: gradle assembleDebug --no-daemon
+      - run: |
+          cp desvie-com-a-cabeca/tv/build/outputs/apk/debug/*.apk desvie-tv.apk
+          cp desvie-com-a-cabeca/celular/build/outputs/apk/debug/*.apk desvie-celular.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: desvie-apks, path: '*.apk' }
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete desvie --cleanup-tag -y || true
+          gh release create desvie desvie-tv.apk desvie-celular.apk --target "$GITHUB_SHA" --title "Desvie com a Cabeça" --notes "Build ${{ github.run_number }}" --latest=false

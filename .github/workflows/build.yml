@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths-ignore:
+      - 'desvie-com-a-cabeca/**'
+      - '.github/workflows/build-desvie.yml'
       - 'apk-installer/**'
       - '.github/workflows/build-apk-installer.yml'
       - 'lume-tv/**'
