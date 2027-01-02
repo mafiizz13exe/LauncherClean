@@ -1,0 +1,17 @@
+OK: atualização por cima mantém os dados
+OK: app abre no painel
+OK: adicionar banco com máscara de dinheiro
+OK: adicionar cartão com seletor de dia
+OK: limite usado sem fatura não vira R$ 0,00
+OK: total de faturas avisa que está incompleto
+OK: preparar Pix e salvar como preparado
+OK: abre o app configurado e pergunta se pagou ao voltar
+OK: marcar como pago
+OK: ocultar valores
+OK: recomendar cartão
+OK: botão da carteira não quebra (emulador sem Google Wallet)
+OK: dados criptografados continuam após reabrir
+OK: tela Open Finance
+OK: erro da Pluggy real aparece no banco e o app segue funcionando
+OK: fonte do sistema em 130%
+OK: instalação limpa traz Neon e PicPay
