@@ -145,14 +145,18 @@ final class Pluggy {
                 }
                 try {
                     JSONArray all = new JSONArray();
-                    String query = "?accountId=" + enc(id) + "&dateFrom=" + today.minusDays(30);
-                    for (int page = 0; query != null && page < 5; page++) {
+                    // cartão: 12 meses, para achar parcelas antigas que caem na fatura atual
+                    int days = "CREDIT".equals(a.optString("type")) ? 365 : 30;
+                    String query = "?accountId=" + enc(id) + "&dateFrom=" + today.minusDays(days);
+                    int page;
+                    for (page = 0; query != null && page < 20; page++) {
                         JSONObject r = get("/v2/transactions" + query);
                         JSONArray res = r.optJSONArray("results");
                         for (int k = 0; res != null && k < res.length(); k++) all.put(res.get(k));
                         query = r.isNull("next") ? null : r.optString("next");
                         if (query != null && !query.startsWith("?")) query = null;
                     }
+                    if (query != null) throw new Failure("Extrato grande demais para ler por completo.");
                     tx.put(id, all);
                 } catch (Failure f) {
                     out.put("warning", "Extrato não veio: " + f.getMessage());

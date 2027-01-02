@@ -37,14 +37,15 @@ public class Reminder extends BroadcastReceiver {
             nm.createNotificationChannel(new NotificationChannel("venc", "Vencimentos", NotificationManager.IMPORTANCE_HIGH));
             for (int k = 0; k < cards.length(); k++) {
                 JSONObject o = cards.getJSONObject(k);
-                if (o.optLong("fatura") <= 0 || o.optString("data").isEmpty()) continue;
-                long days = ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(o.getString("data")));
+                Fatura.State f = Fatura.of(o, LocalDate.now());
+                if (f.value <= 0 || f.due == null) continue;
+                long days = ChronoUnit.DAYS.between(LocalDate.now(), f.due);
                 if (days != 3 && days != 0) continue;
                 PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
                 nm.notify(o.getString("id").hashCode(), new Notification.Builder(c, "venc")
                         .setSmallIcon(R.drawable.ic_p)
                         .setContentTitle(days == 0 ? "Fatura vence hoje" : "Fatura vence em 3 dias")
-                        .setContentText(o.getString("nome") + ": " + Core.money(o.getLong("fatura"), "BRL"))
+                        .setContentText(o.getString("nome") + ": " + Core.money(f.value, "BRL") + (f.source == Fatura.Source.OPEN ? " (estimada)" : ""))
                         .setVisibility(Notification.VISIBILITY_PRIVATE)
                         .setContentIntent(open).setAutoCancel(true).build());
             }

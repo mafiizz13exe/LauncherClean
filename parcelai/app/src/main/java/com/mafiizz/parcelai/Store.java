@@ -92,6 +92,13 @@ final class Store {
         return true;
     }
 
+    static boolean migrateBills(JSONObject d) throws JSONException {
+        boolean changed = false;
+        JSONArray cards = d.getJSONArray("cards");
+        for (int i = 0; i < cards.length(); i++) changed |= Fatura.migrate(cards.getJSONObject(i));
+        return changed;
+    }
+
     static String id() { return UUID.randomUUID().toString().substring(0, 8); }
 
     static JSONObject empty() throws JSONException {

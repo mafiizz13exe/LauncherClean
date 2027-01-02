@@ -89,8 +89,11 @@ tap("Salvar", "Button"); find("BancoTeste"); step("adicionar banco com máscara 
 tap("aba Bancos"); tap("Adicionar cartão", "Button")
 type_in("Apelido", "CartaoTeste")
 type_in("Limite total", "200000", "2.000,00")
+type_in("Limite usado", "50000", "500,00")
 tap("Dia de vencimento", "EditText"); tap("10", exact=True)
 tap("Salvar", "Button"); find("CartaoTeste"); shot("3-bancos"); step("adicionar cartão com seletor de dia")
+find("Fatura não informada"); shot("3b-sem-fatura"); step("limite usado sem fatura não vira R$ 0,00")
+tap("aba Início"); find("sem valor"); step("total de faturas avisa que está incompleto")
 
 def pix(value, shown):
     tap("aba Início"); tap("Novo Pix")

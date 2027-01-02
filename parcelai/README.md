@@ -16,6 +16,9 @@ No celular (Android 8 ou mais novo), abra Releases → **Parcelaí Pessoal** →
 - **Histórico:** filtros por mês e banco/cartão, total do mês por cartão, desfazer.
 - **Ajustes:** trava, saldo mínimo, exportar/importar JSON, apagar tudo.
 
+## Faturas
+`Fatura.java`: fechada (`/bills`, a vencer) → senão aberta estimada (transações sem `billId` do ciclo em `billForecastDate`; sem previsão, datas entre fechamentos) → senão manual → senão "não informada". O mês de `billForecastDate` varia por banco, então é calibrado pelas transações já faturadas quando existem. Menu do cartão → Diagnóstico da fatura.
+
 ## Open Finance
 Ajustes → Open Finance (Pluggy). Passo a passo dentro da tela. Sincroniza ao abrir (no máximo a cada 6 h) ou pelo botão. Credenciais ficam em `pluggy.bin`, criptografado, fora do backup.
 Para testar contra o Sandbox no Actions, crie os secrets `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET` e `PLUGGY_SANDBOX_ITEM_ID`.
@@ -27,7 +30,7 @@ Sistema visual em `Ui.java` e ícones próprios em `res/drawable/ic_*.xml`. Puxe
 Dados em um arquivo criptografado com AES-GCM (chave no Android Keystore). O backup JSON **não** é criptografado.
 
 ## Limitações
-- Sem Pluggy, tudo é manual. Com Pluggy: saldo, limite, limite usado, fatura fechada a vencer e extrato de 30 dias; cofrinhos continuam manuais.
+- Sem Pluggy, tudo é manual. Com Pluggy: saldo, limite, limite usado, fatura (fechada ou estimada) e extrato de 30 dias; cofrinhos continuam manuais.
 - Fatura automática vencida não gera alerta (o app não confirma pagamento pela API).
 - Uma única "fatura atual" por cartão: compras depois do fechamento somam nela.
 - QR dinâmico sem valor embutido: o app não consulta o banco, informe o valor.

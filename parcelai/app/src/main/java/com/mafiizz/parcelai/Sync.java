@@ -42,14 +42,14 @@ final class Sync {
                 Long b = cents(a, "balance");
                 if (b != null) { sum += b; hasBalance = true; }
             }
-            if (credit) card(data, bankId, a, result.optJSONObject("bills"), today);
+            if (credit) card(data, bankId, a, result.optJSONObject("bills"), result.optJSONObject("tx"), today);
             JSONObject tx = result.optJSONObject("tx");
             JSONArray list = tx == null ? null : tx.optJSONArray(a.getString("id"));
             for (int k = 0; list != null && k < list.length(); k++) {
                 JSONObject t = list.getJSONObject(k);
                 Long v = cents(t, "amount");
                 LocalDate d = date(t, "date");
-                if (v == null || d == null) continue;
+                if (v == null || d == null || d.isAfter(today) || d.isBefore(today.minusDays(30))) continue;
                 lines.add(new JSONObject().put("data", d.toString()).put("desc", t.optString("description"))
                         .put("valor", Math.abs(v)).put("entrada", "CREDIT".equals(t.optString("type")))
                         .put("cartao", credit).put("moeda", t.optString("currencyCode", "BRL")));
@@ -71,7 +71,7 @@ final class Sync {
         }
     }
 
-    private static void card(JSONObject data, String bankId, JSONObject a, JSONObject bills, LocalDate today) throws JSONException {
+    private static void card(JSONObject data, String bankId, JSONObject a, JSONObject bills, JSONObject tx, LocalDate today) throws JSONException {
         JSONArray cards = data.getJSONArray("cards");
         String pid = a.getString("id"), digits = a.optString("number").replaceAll("\\D", "");
         String last = digits.length() >= 4 ? digits.substring(digits.length() - 4) : "";
@@ -101,31 +101,19 @@ final class Sync {
         if (limit != null && available != null) { card.put("usado", Math.max(0, limit - available)); auto.add("usado"); }
         else if (used != null) { card.put("usado", Math.max(0, used)); auto.add("usado"); }
 
-        // Fatura: só a fechada que ainda não venceu. Fora disso, fica o valor que já estava.
+        // Vencimento do ciclo aberto: o que o banco mandar ou o dia já conhecido do cartão.
+        LocalDate predicted = date(cd, "balanceDueDate"), closing = date(cd, "balanceCloseDate");
+        if (predicted != null) card.put("venc", predicted.getDayOfMonth());
+        if (closing != null) card.put("fecha", closing.getDayOfMonth());
+        if (predicted == null || predicted.isBefore(today))
+            predicted = Core.dueFor(today, card.optInt("fecha"), card.optInt("venc"));
         JSONArray list = bills == null ? null : bills.optJSONArray(pid);
-        JSONObject current = null;
-        LocalDate due = null;
-        for (int i = 0; list != null && i < list.length(); i++) {
-            JSONObject b = list.getJSONObject(i);
-            LocalDate d = date(b, "dueDate");
-            if (d == null || d.isBefore(today) || cents(b, "totalAmount") == null) continue;
-            if (due == null || d.isBefore(due)) { due = d; current = b; }
-        }
-        if (current != null) {
-            long total = cents(current, "totalAmount");
-            JSONArray pays = current.optJSONArray("payments");
-            for (int i = 0; pays != null && i < pays.length(); i++) {
-                Long p = cents(pays.getJSONObject(i), "amount");
-                if (p != null) total -= p;
+        Fatura.update(card, list, tx == null ? null : tx.optJSONArray(pid), predicted, card.optInt("fecha"), today);
+        if (list != null)
+            for (int i = 0; i < list.length(); i++) {
+                LocalDate d = date(list.getJSONObject(i), "dueDate");
+                if (d != null && !d.isBefore(today)) card.put("venc", d.getDayOfMonth());
             }
-            if (due.toString().equals(card.optString("paga"))) total = 0; // você marcou como paga
-            card.put("fatura", Math.max(0, total));
-            if (total > 0) card.put("data", due.toString());
-            else card.remove("data");
-            auto.add("fatura");
-        }
-        if (due == null) due = date(cd, "balanceDueDate");
-        if (due != null) card.put("venc", due.getDayOfMonth());
         card.put("auto", new JSONArray(auto));
     }
 }

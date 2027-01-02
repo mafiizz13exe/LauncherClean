@@ -50,8 +50,9 @@ public class PluggyTest {
         JSONObject c = d.getJSONArray("cards").getJSONObject(0);
         assertEquals(93000, c.getLong("limite"));
         assertEquals(13000, c.getLong("usado"));
-        assertEquals(5025, c.getLong("fatura"));
-        assertEquals("2027-01-10", c.getString("data"));
+        assertEquals(5025, c.getLong("autoFatura"));
+        assertEquals(7, c.getLong("fatura")); // manual preservado
+        assertEquals("2027-01-10", c.getString("autoData"));
         assertEquals(2, d.getJSONObject("tx").getJSONArray("b").length());
     }
 

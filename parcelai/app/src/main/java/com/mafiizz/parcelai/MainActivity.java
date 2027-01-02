@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
         try {
             data = Store.load(this);
             pluggy = Store.loadPluggy(this);
-            if (Store.migrate(data)) Store.save(this, data);
+            if (Store.migrate(data) | Store.migrateBills(data)) Store.save(this, data);
             if (!new java.io.File(getFilesDir(), "dados.bin").exists()) Store.save(this, data);
         } catch (Exception e) {
             // Não sobrescreve o arquivo: melhor parar do que perder dados.
@@ -642,6 +642,7 @@ public class MainActivity extends Activity {
         pullToSync();
         long accounts = 0, boxes = 0, bills = 0, limit = 0, nextValue = 0;
         LocalDate nextDue = null;
+        int missing = 0;
         List<String> foreign = new ArrayList<>();
         for (JSONObject b : list("banks")) {
             if (!b.has("saldo")) continue;
@@ -652,11 +653,13 @@ public class MainActivity extends Activity {
         for (JSONObject c : list("cards")) {
             if (!credit(c)) continue;
             limit += avail(c);
-            if (c.optLong("fatura") <= 0) continue;
-            if (c.optString("data").isEmpty()) { bills += c.optLong("fatura"); continue; }
-            LocalDate due = LocalDate.parse(c.optString("data"));
-            if (YearMonth.from(due).compareTo(YearMonth.now()) <= 0) bills += c.optLong("fatura");
-            if (!due.isBefore(LocalDate.now()) && (nextDue == null || due.isBefore(nextDue))) { nextDue = due; nextValue = c.optLong("fatura"); }
+            Fatura.State f = Fatura.of(c, LocalDate.now());
+            if (!f.known()) { missing++; continue; }
+            bills += f.value;
+            if (f.value > 0 && f.due != null && !f.due.isBefore(LocalDate.now()) && (nextDue == null || f.due.isBefore(nextDue))) {
+                nextDue = f.due;
+                nextValue = f.value;
+            }
         }
 
         LinearLayout head = ui.row();
@@ -703,11 +706,12 @@ public class MainActivity extends Activity {
         for (String f : foreign) hero.addView(ui.text(f, Ui.CAPTION, 0xCCFFFFFF, false));
 
         LinearLayout r1 = ui.row(), r2 = ui.row();
-        mini(r1, R.drawable.ic_card, "Faturas do mês", brl(bills));
+        mini(r1, R.drawable.ic_card, "Faturas do mês", brl(bills)
+                + (missing > 0 ? "\n+ " + missing + (missing == 1 ? " cartão sem valor" : " cartões sem valor") : ""));
         mini(r1, R.drawable.ic_check, "Limite disponível", brl(limit));
         mini(r2, R.drawable.ic_calendar, "Próximo vencimento", nextDue == null ? "Nenhum"
                 : nextDue.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM")) + " · " + brl(nextValue));
-        mini(r2, R.drawable.ic_bank, "Saldo livre estimado", brl(accounts - bills));
+        mini(r2, R.drawable.ic_bank, missing > 0 ? "Saldo livre (incompleto)" : "Saldo livre estimado", brl(accounts - bills));
         page.addView(r1);
         page.addView(r2);
 
@@ -821,11 +825,13 @@ public class MainActivity extends Activity {
             Runnable open = b == null ? null : () -> go(() -> bankDetail(b));
             if (c.optLong("limite") > 0 && c.optLong("usado") * 100 > c.optLong("limite") * 80)
                 banner(R.drawable.ic_card, name + ": mais de 80% do limite usado", Ui.WARN, open);
-            if (c.optLong("fatura") <= 0 || c.optString("data").isEmpty()) continue;
-            long days = ChronoUnit.DAYS.between(LocalDate.now(), LocalDate.parse(c.optString("data")));
-            if (days < 0) banner(R.drawable.ic_alert, "Fatura vencida: " + name + " (" + brl(c.optLong("fatura")) + ")", Ui.DANGER, open);
-            else if (days <= 7) banner(R.drawable.ic_calendar, "Fatura " + name + (days == 0 ? " vence hoje" : " vence em " + days + " dia(s)")
-                    + ": " + brl(c.optLong("fatura")), Ui.WARN, open);
+            Fatura.State f = Fatura.of(c, LocalDate.now());
+            if (f.value <= 0 || f.due == null) continue;
+            long days = ChronoUnit.DAYS.between(LocalDate.now(), f.due);
+            String what = (f.source == Fatura.Source.OPEN ? "Fatura aberta (estimada) " : "Fatura ") + name;
+            if (days < 0) banner(R.drawable.ic_alert, "Fatura vencida: " + name + " (" + brl(f.value) + ")", Ui.DANGER, open);
+            else if (days <= 7) banner(R.drawable.ic_calendar, what + (days == 0 ? " vence hoje" : " vence em " + days + " dia(s)")
+                    + ": " + brl(f.value), Ui.WARN, open);
         }
     }
 
@@ -997,7 +1003,14 @@ public class MainActivity extends Activity {
         List<Runnable> actions = new ArrayList<>();
         actions.add(() -> go(() -> cardForm(c)));
         List<Integer> icons = new ArrayList<>(Collections.singletonList(R.drawable.ic_edit));
-        if (credit(c) && c.optLong("fatura") > 0) {
+        if (credit(c) && !c.optString("diag").isEmpty()) {
+            labels.add("Diagnóstico da fatura");
+            actions.add(() -> ask("Diagnóstico: " + c.optString("nome"), ui.text(c.optString("diag"), Ui.BODY, Ui.TEXT, false),
+                    new String[]{"Copiar", "Fechar"}, new Runnable[]{() -> copy(c.optString("diag")), null}, false));
+            icons.add(R.drawable.ic_info);
+        }
+        Fatura.State state = Fatura.of(c, LocalDate.now());
+        if (credit(c) && state.value > 0 && state.source != Fatura.Source.OPEN) {
             labels.add("Marcar fatura como paga");
             actions.add(() -> payBill(c));
             icons.add(R.drawable.ic_check);
@@ -1020,18 +1033,43 @@ public class MainActivity extends Activity {
         r.addView(ui.text("Disponível " + brl(avail(c)) + " de " + brl(limit), Ui.CAPTION, Ui.MUTED, false), Ui.weight());
         r.addView(ui.text(limit > 0 ? used * 100 / limit + "% usado" : "sem limite", Ui.CAPTION, color, true));
         l.addView(r);
-        l.addView(ui.text("Fatura " + brl(c.optLong("fatura"))
-                + (c.optString("data").isEmpty() ? c.optInt("venc") > 0 ? " · vence dia " + c.optInt("venc") : ""
-                : " · vence " + LocalDate.parse(c.optString("data")).format(Core.BR)), Ui.CAPTION, Ui.TEXT, false));
+        billBlock(l, c, state);
         if (b.optBoolean("auto")) l.addView(ui.text(manualFields(c), 12, Ui.MUTED, false));
     }
 
+    private void billBlock(LinearLayout l, JSONObject c, Fatura.State f) {
+        if (!f.known()) {
+            l.addView(ui.text("Fatura não informada pela conexão", Ui.BODY, Ui.WARN, true));
+            l.addView(button("Informar fatura", CARD, R.drawable.ic_edit, () -> go(() -> cardForm(c))));
+            return;
+        }
+        String name = f.source == Fatura.Source.CLOSED ? "Fatura fechada" : f.source == Fatura.Source.OPEN ? "Fatura aberta (estimada)" : "Fatura";
+        l.addView(ui.text(name + " " + brl(f.value), Ui.BODY, Ui.TEXT, true));
+        String dates = f.due != null ? (f.source == Fatura.Source.OPEN ? "Vencimento previsto " : "Vence ") + f.due.format(Core.BR)
+                : c.optInt("venc") > 0 ? "Vence dia " + c.optInt("venc") : "";
+        if (f.source == Fatura.Source.OPEN && c.optInt("fecha") > 0) dates += (dates.isEmpty() ? "" : " · ") + "fecha dia " + c.optInt("fecha");
+        if (f.minimum != null && f.value > 0) dates += (dates.isEmpty() ? "" : " · ") + "mínimo " + brl(f.minimum);
+        if (!dates.isEmpty()) l.addView(ui.text(dates, Ui.CAPTION, Ui.MUTED, false));
+        if (f.source == Fatura.Source.ZERO) return;
+        TextView p = ui.pill(f.source == Fatura.Source.CLOSED ? "Automático (Pluggy)"
+                : f.source == Fatura.Source.OPEN ? "Estimativa pelas transações" : "Manual",
+                f.source == Fatura.Source.CLOSED ? Ui.OK : f.source == Fatura.Source.OPEN ? Ui.WARN : Ui.MUTED);
+        l.addView(p);
+        ((LinearLayout.LayoutParams) p.getLayoutParams()).topMargin = dp(4);
+    }
+
     private void payBill(JSONObject c) {
-        confirm("Fatura de " + brl(c.optLong("fatura")) + " já foi paga? O limite será liberado.", () -> {
-            put(c, "usado", Math.max(0, c.optLong("usado") - c.optLong("fatura")));
-            put(c, "paga", c.optString("data"));
-            put(c, "fatura", 0L);
-            put(c, "data", null);
+        Fatura.State f = Fatura.of(c, LocalDate.now());
+        confirm("Fatura de " + brl(f.value) + " já foi paga? O limite será liberado.", () -> {
+            put(c, "usado", Math.max(0, c.optLong("usado") - f.value));
+            if (f.source == Fatura.Source.CLOSED) {
+                put(c, "paga", f.due == null ? null : f.due.toString());
+                put(c, "autoFatura", 0L);
+            } else {
+                put(c, "fatura", 0L);
+                put(c, "data", null);
+                put(c, "zeroInformado", true);
+            }
             save();
             render();
         });
@@ -1287,7 +1325,8 @@ public class MainActivity extends Activity {
         last.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)});
         EditText limit = moneyField("Limite total", input(c, "limite"));
         EditText used = moneyField("Limite usado", input(c, "usado"));
-        EditText bill = moneyField("Fatura atual", input(c, "fatura"));
+        EditText bill = moneyField("Fatura manual (vazio = não sei)",
+                c.optLong("fatura") > 0 || c.optBoolean("zeroInformado") ? input(c, "fatura") : "");
         EditText close = dayField("Dia de fechamento", c.optInt("fecha"));
         EditText due = dayField("Dia de vencimento", c.optInt("venc"));
         EditText date = dateField("Vencimento desta fatura (opcional)",
@@ -1321,6 +1360,7 @@ public class MainActivity extends Activity {
             put(c, "limite", lim);
             put(c, "usado", use);
             put(c, "fatura", fat);
+            put(c, "zeroInformado", !s(bill).isEmpty() && fat == 0);
             put(c, "fecha", f);
             put(c, "venc", v);
             put(c, "data", iso);
@@ -1393,8 +1433,7 @@ public class MainActivity extends Activity {
         List<String> m = new ArrayList<>();
         if (!auto.contains("\"limite\"")) m.add("limite");
         if (!auto.contains("\"usado\"")) m.add("limite usado");
-        if (!auto.contains("\"fatura\"")) m.add("fatura");
-        return m.isEmpty() ? "Limite e fatura automáticos" : "Manual: " + String.join(", ", m);
+        return m.isEmpty() ? "Limite automático (Pluggy)" : "Manual: " + String.join(", ", m);
     }
 
     private static JSONObject emptyPluggy() {
@@ -1468,7 +1507,7 @@ public class MainActivity extends Activity {
         JSONObject b = find("banks", bankId);
         if (b != null) for (String k : new String[]{"auto", "sync", "pluggy", "erro"}) b.remove(k);
         for (JSONObject c : list("cards"))
-            if (c.optString("bank").equals(bankId)) { c.remove("auto"); c.remove("pluggy"); c.remove("paga"); }
+            if (c.optString("bank").equals(bankId)) { c.remove("auto"); c.remove("pluggy"); c.remove("paga"); c.remove("diag"); Fatura.clear(c); }
     }
 
     private void openFinance() {
@@ -2043,7 +2082,7 @@ public class MainActivity extends Activity {
         if (c != null && credit(c)) {
             long total = h.optLong("total"), part = total / Math.max(1, h.optInt("parcelas", 1));
             put(c, "usado", Math.max(0, c.optLong("usado") + sign * total));
-            put(c, "fatura", Math.max(0, c.optLong("fatura") + sign * part));
+            if (c.optString("autoFonte").isEmpty()) put(c, "fatura", Math.max(0, c.optLong("fatura") + sign * part));
             if (c.optLong("fatura") == 0) put(c, "data", null);
             else if (c.optString("data").isEmpty()) {
                 LocalDate d = Core.dueFor(LocalDate.now(), c.optInt("fecha"), c.optInt("venc"));
